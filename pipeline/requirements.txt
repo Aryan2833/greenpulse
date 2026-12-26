@@ -1,0 +1,8 @@
+numpy
+scipy
+rasterio
+shapely
+pyproj
+pyarrow
+s3fs
+pillow
