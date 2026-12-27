@@ -6,6 +6,8 @@ const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
 const narrow = matchMedia('(max-width: 820px)');
 
 /* ---------- what counts as need */
+let lang = 'en'; // 'gu' shows the pollution pages and complaints in Gujarati, from data/gu.js
+const T = (text, ...a) => ((lang === 'gu' && GU[text]) || text).replace(/\{(\d)\}/g, (_, i) => a[i]);
 const KEYS = ['people', 'heat', 'shade']; // what the tree score uses
 const LAYERS = [...KEYS, 'air'];
 const FACTORS = {
@@ -29,8 +31,15 @@ const STATUS = { tree: ['To visit', 'Good to plant', 'Not suitable'], air: ['To 
 const FOLLOW_UP_DAYS = 7;
 
 /* ---------- pollution sources: what to look for, and who handles it */
-const AMC = { name: 'Amdavad Municipal Corporation', how: '<li>Call <b>155303</b></li><li>WhatsApp <b>75678 55303</b></li><li>Email <a href="mailto:ccrs@ahmedabadcity.gov.in">ccrs@ahmedabadcity.gov.in</a></li>' };
-const GPCB = { name: 'Gujarat Pollution Control Board', how: '<li>Find your office on <a href="https://gpcb.gujarat.gov.in/webcontroller/page/regional-offices" target="_blank" rel="noopener">the board\'s regional office page</a></li><li>Or file it with a photo in the national Sameer app</li>' };
+const LINE = '155303', CITY = 'ccrs@ahmedabadcity.gov.in', CHAT = '917567855303';
+const call = (n, tel) => `<a href="tel:${tel}"><b>${n}</b></a>`;
+const AMC = { name: 'Amdavad Municipal Corporation', mail: CITY, ways: (s) => [
+  T('Call {0} at any hour. Say it is in {1}.', call(LINE, LINE), `<b>${esc(wardText(s))}</b>`),
+  T('WhatsApp {0}. Send "Hi" first and answer its questions, then paste the short version.', `<a href="https://wa.me/${CHAT}?text=Hi" target="_blank" rel="noopener"><b>75678 55303</b></a>`),
+  T('Use {0} to add photos and track it.', `<a href="https://www.amccrs.com" target="_blank" rel="noopener">${T('the city\'s complaint site')}</a>`)] };
+const GPCB = { name: 'Gujarat Pollution Control Board', mail: 'chairman-gpcb@gujarat.gov.in', ways: () => [
+  T('Call the head office on {0}, or the Ahmedabad East office in Vatva on {1}.', call('079 2323 2152', '07923232152'), call('079 2929 5880', '07929295880')),
+  T('File it with a photo in the government\'s Sameer app.')] };
 const SOURCE = {
   dust: { label: 'Newly cleared ground', one: 'Cleared in the past year', to: AMC, subject: 'Dust from a construction or cleared site',
     signs: ['No net or barrier around the site', 'Sand, soil or rubble left uncovered', 'No water being sprinkled', 'Trucks leaving mud on the road', 'Waste being burned on site'],
@@ -71,26 +80,25 @@ if (!ward.has(S.near)) S.near = 0;
 if (S.kind !== 'all' && !SOURCE[S.kind]) S.kind = 'all';
 /* A case is anything being followed: {type: 'plot' | 'source' | 'own', id, status, note, lat, lon, title, ...} */
 let cases = store.get('greenpulse.cases', {});
+const sender = Object.assign({ name: '', group: '', mobile: '' }, store.get('greenpulse.sender', {}));
+lang = store.get('greenpulse.lang', 'en') === 'gu' ? 'gu' : 'en';
+let me = null; // where the visitor is, once they ask; never stored
 let tab = 'sources', open = null, src = null, openWard = null, shown = 30, layer = 'photo', ranked = [], picking = null;
 
-// A data refresh can nudge an id. Match a followed place to the nearest one within 60 m.
-{
-  const next = {};
-  for (const [key, c] of Object.entries(cases)) {
-    const pool = c.type === 'plot' ? site : c.type === 'source' ? source : null;
-    let k = key;
-    if (pool && !pool.has(c.id)) {
-      let best = null, far = 60;
-      for (const s of pool.values()) {
-        const d = metres(s, c);
-        if (d < far && (c.type === 'plot' || s.kind === c.kind)) { far = d; best = s; }
-      }
-      if (best && !cases[`${c.type}-${best.id}`]) { c.id = best.id; k = `${c.type}-${best.id}`; }
-    }
-    next[k] = c;
+/** The key to keep a case under. A data refresh can nudge an id, so match a followed place to the nearest one within 60 m. */
+function settle(c, key) {
+  const pool = c.type === 'plot' ? site : c.type === 'source' ? source : null;
+  if (!pool || pool.has(c.id)) return key;
+  let best = null, far = 60;
+  for (const s of pool.values()) {
+    const d = metres(s, c);
+    if (d < far && (c.type === 'plot' || s.kind === c.kind)) { far = d; best = s; }
   }
-  cases = next;
+  if (!best || cases[`${c.type}-${best.id}`]) return key;
+  c.id = best.id;
+  return `${c.type}-${best.id}`;
 }
+cases = Object.fromEntries(Object.entries(cases).map(([key, c]) => [settle(c, key), c]));
 
 /* ---------- who is close to a source */
 function metres(a, b) { return Math.hypot((a.lat - b.lat) * 110750, (a.lon - b.lon) * 102450); }
@@ -131,11 +139,14 @@ function close(s) {
 const score = (f) => { const t = S.w.reduce((a, b) => a + b, 0); return t ? f.reduce((a, v, i) => a + v * S.w[i], 0) / t : 0; };
 const trees = (s) => { const n = s.ha * USABLE * PLANTING[S.plant].perHa; return n >= 1000 ? Math.round(n / 100) * 100 : Math.round(n / 10) * 10; };
 const title = (s) => s.name || `Near ${s.near}`;
-const srcTitle = (s) => (s.kind === 'dust' ? `Near ${s.near}` : s.kind === 'dump' ? 'Pirana dump' : `Industry in ${ward.get(s.ward).name}`);
-const day = (iso) => new Date(iso).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' });
+const srcTitle = (s) => (s.kind === 'dust' ? T('Near {0}', s.near) : s.kind === 'dump' ? T('Pirana dump') : T('Industry in {0}', ward.get(s.ward).name));
+const caseTitle = (c) => (c.type === 'source' && source.has(c.id) ? srcTitle(source.get(c.id)) : c.type === 'own' ? T(SOURCE[c.kind].one) + (c.ward ? `, ${c.ward}` : '') : c.title);
+/** The city asks callers for the ward number, so it goes everywhere the ward does. */
+const wardText = (s) => { const w = s.g ? ward.get(s.ward) : GP.wards.find((x) => x.name === s.ward); return w ? T('ward {0}, {1}', w.no, w.name) : T('Ahmedabad'); };
+const day = (iso) => new Date(iso).toLocaleDateString(lang === 'gu' ? 'gu-IN' : 'en-IN', { day: 'numeric', month: lang === 'gu' ? 'long' : 'short', year: 'numeric' });
 const lastTouch = (c) => c.chased || c.reported;
 const overdue = (c) => c.status === 'Reported' && c.reported && Date.now() - Date.parse(lastTouch(c)) > FOLLOW_UP_DAYS * 864e5;
-const many = (n, w) => `${num(n)} ${w}${n === 1 ? '' : 's'}`;
+const many = (n, w, more = '') => T(`{0} ${w}${n === 1 ? '' : 's'}${more}`, num(n));
 const shadeOf = (v) => { // pale pink to magenta
   const t = Math.max(0, Math.min(1, (v - 35) / 50)), a = [255, 226, 240], b = [214, 18, 126];
   return `rgb(${a.map((x, i) => Math.round(x + (b[i] - x) * t)).join()})`;
@@ -157,6 +168,7 @@ map.createPane('photo').style.zIndex = 200;
 map.createPane('need').style.zIndex = 250;
 L.imageOverlay('data/satellite.webp', GP.bounds, { pane: 'photo', alt: 'Satellite photo of Ahmedabad' }).addTo(map);
 const overlays = Object.fromEntries(LAYERS.map((k) => [k, L.imageOverlay(`data/${k}.webp`, GP.bounds, { pane: 'need', opacity: 0.8, alt: FACTORS[k].title })]));
+const here = L.layerGroup().addTo(map);
 const roads = L.polyline(GP.roads, { color: '#fff', weight: 1.2, opacity: 0.45, interactive: false }).addTo(map);
 const wardLines = L.layerGroup(GP.wards.map((w) => L.polygon(w.g, { color: '#fff', weight: 1, opacity: 0.55, fill: false, interactive: false }))).addTo(map);
 const plots = L.layerGroup().addTo(map);
@@ -179,11 +191,12 @@ function drawPlots() {
     for (const { s } of list.filter((x) => x.s.kind !== 'dust')) L.polygon(s.g, { color: '#ffb02e', weight: 2, fillColor: '#ffb02e', fillOpacity: 0.22 })
       .on('click', () => { if (!picking) go(`source-${s.id}`); }).bindTooltip(esc(srcTitle(s)), { className: 'tip', sticky: true }).addTo(plots);
     if (near) for (const [lat, lon, k, n] of SRC.care) if (map.getBounds().pad(0.2).contains([lat, lon])) L.circleMarker([lat, lon], { radius: 4, color: '#13241c', weight: 1, fillColor: k === 1 ? '#fff' : '#7fd3ff', fillOpacity: 1 }).bindTooltip(esc(n), { className: 'tip' }).addTo(plots);
-    for (const { s, v } of [...list].reverse()) if (s.kind === 'dust') add(s, v, `source-${s.id}`, `${esc(srcTitle(s))}, ${s.ha} ha cleared`);
+    for (const { s, v } of [...list].reverse()) if (s.kind === 'dust') add(s, v, `source-${s.id}`, `${esc(srcTitle(s))}, ${T('{0} ha', s.ha)}`);
   } else if (tab === 'trees') {
     for (const { s, v } of [...ranked].sort((a, b) => a.v - b.v)) add(s, v, `plot-${s.id}`, `${esc(title(s))}: need ${Math.round(v)}, ${s.ha} ha`);
   }
-  if (tab !== 'wards') for (const [key, c] of Object.entries(cases)) if (tab === 'cases' || c.type === 'own') pin(c).on('click', () => { if (!picking) go(key); }).bindTooltip(`${esc(c.title)}: ${c.status.toLowerCase()}`, { className: 'tip' }).addTo(plots);
+  if (tab === 'gift' && gift) pin(gift[1]).addTo(plots);
+  if (tab !== 'wards') for (const [key, c] of Object.entries(cases)) if (tab === 'cases' || c.type === 'own') pin(c).on('click', () => { if (!picking) go(key); }).bindTooltip(`${esc(caseTitle(c))}: ${T(c.status).toLowerCase()}`, { className: 'tip' }).addTo(plots);
 }
 function drawWards() {
   wardFill.clearLayers();
@@ -217,15 +230,36 @@ let wasClose = null;
 map.on('zoomend', () => { const c = map.getZoom() >= CLOSE; if (c !== wasClose) { wasClose = c; drawPlots(); } roads.setStyle({ weight: c ? 2.5 : 1.2 }); });
 map.on('moveend resize', drawNames);
 map.on('moveend', () => { if (tab === 'sources' && map.getZoom() >= CLOSE) drawPlots(); });
-map.on('click', (e) => {
-  if (!picking) return;
-  const lat = +e.latlng.lat.toFixed(5), lon = +e.latlng.lng.toFixed(5), id = String(Date.now()), key = `own-${id}`;
+map.on('click', (e) => { if (picking) placePin(e.latlng.lat, e.latlng.lng); });
+function placePin(at, on) {
+  const lat = +at.toFixed(5), lon = +on.toFixed(5), id = String(Date.now()), key = `own-${id}`;
   const w = GP.wards.find((x) => inside(lat, lon, x.g));
   const place = { lat, lon, ward: w ? w.name : '', title: `${SOURCE[picking].one}${w ? `, ${w.name}` : ''}` };
   if (moving) { const c = cases[moving], k = moving; Object.assign(c, place); delete c.close; persist(); pick(null); return go(k); }
   cases[key] = { type: 'own', id, kind: picking, status: STATUS.air[0], note: '', seen: [], ...place, added: new Date().toISOString() };
   persist(); pick(null); go(key);
-});
+}
+/** Ask the phone where it is. Gives null, and says why in `box`, when it can't. */
+async function locate(box) {
+  const say = (text) => { if (box) box.textContent = text; };
+  say(T('Finding you…'));
+  try {
+    const { coords } = await new Promise((ok, no) => (navigator.geolocation ? navigator.geolocation.getCurrentPosition(ok, no, { enableHighAccuracy: true, timeout: 15000, maximumAge: 30000 }) : no({ code: 1 })));
+    const at = { lat: coords.latitude, lon: coords.longitude };
+    if (!L.latLngBounds(GP.bounds).contains([at.lat, at.lon])) { say(T('You are outside the area this map covers.')); return null; }
+    say('');
+    me = at;
+    here.clearLayers();
+    if (coords.accuracy < 2000) L.circle([at.lat, at.lon], { radius: coords.accuracy, color: '#1a73e8', weight: 1, fillOpacity: 0.12, interactive: false }).addTo(here);
+    L.circleMarker([at.lat, at.lon], { radius: 7, color: '#fff', weight: 2.5, fillColor: '#1a73e8', fillOpacity: 1, interactive: false }).addTo(here);
+    return at;
+  } catch (e) {
+    say(T(e.code === 1 ? 'Location is off. Allow it for this site in your browser, or pick a ward.' : 'Could not find your location. Try again outdoors, or pick a ward.'));
+    return null;
+  }
+}
+const metresTo = (s) => (s.g ? away(me.lat, me.lon, s.g) : metres(s, me));
+const farText = (d) => (d < 25 ? T('You are here') : d < 950 ? T('{0} m away', Math.round(d / 50) * 50) : T('{0} km away', (d / 1000).toFixed(1)));
 let moving = null; // the case whose pin is being moved, if any
 function pick(kind, key = null) {
   picking = kind;
@@ -233,7 +267,7 @@ function pick(kind, key = null) {
   $('#map').classList.toggle('pick', !!kind);
   $('#hint').hidden = !kind;
   $('#mapwrap').classList.toggle('picking', !!kind);
-  if (kind) { $('#hint span').textContent = key ? 'Zoom in, then tap the right spot.' : `Tap where you saw the ${SOURCE[kind].label.toLowerCase()}. You can move the pin later.`; if (narrow.matches) scrollTo({ top: 0, behavior: calm ? 'auto' : 'smooth' }); }
+  if (kind) { $('#hint span').textContent = T(key ? 'Zoom in, then tap the right spot.' : 'Stand near the spot and use your location, or tap the map.'); $('#herenow').textContent = T('Use my location'); $('#cancel').textContent = T('Cancel'); if (narrow.matches) scrollTo({ top: 0, behavior: calm ? 'auto' : 'smooth' }); }
 }
 new ResizeObserver(() => map.invalidateSize({ pan: false })).observe($('#map'));
 
@@ -241,14 +275,14 @@ function setLayer(k) {
   layer = k;
   for (const n of LAYERS) k === n ? overlays[n].addTo(map) : overlays[n].remove();
   $('#layers').innerHTML = [['photo', 'Photo'], ['heat', 'Heat'], ['shade', 'Shade'], ['people', 'People'], ['air', 'Air']]
-    .map(([id, t]) => `<button id="layer-${id}" data-layer="${id}" aria-pressed="${id === k}">${t}</button>`).join('');
+    .map(([id, t]) => `<button id="layer-${id}" data-layer="${id}" aria-pressed="${id === k}">${T(t)}</button>`).join('');
   drawLegend();
 }
 function drawLegend() {
   const f = FACTORS[layer];
-  const bar = (stops, ends) => `<i style="background:linear-gradient(90deg,${stops.join()})"></i><div><span>${ends[0]}</span><span>${ends[1]}</span></div>`;
-  $('#legend').innerHTML = f ? f.title + bar(f.ramp, f.ends)
-    : tab === 'sources' ? 'Newly cleared ground' + bar([shadeOf(35), shadeOf(85)], ['Few people close', 'Many']) + '<span class="key"></span> Industrial area or dump'
+  const bar = (stops, ends) => `<i style="background:linear-gradient(90deg,${stops.join()})"></i><div><span>${T(ends[0])}</span><span>${T(ends[1])}</span></div>`;
+  $('#legend').innerHTML = f ? T(f.title) + bar(f.ramp, f.ends)
+    : tab === 'sources' ? T('Newly cleared ground') + bar([shadeOf(35), shadeOf(85)], ['Few people close', 'Many']) + '<span class="key"></span> ' + T('Industrial area or dump')
     : tab === 'wards' || tab === 'trees' ? (tab === 'wards' ? 'Need for shade, by ward' : 'Open plots, by need for shade') + bar([shadeOf(35), shadeOf(85)], ['Lower', 'Higher']) : '';
   $('#legend').hidden = !$('#legend').innerHTML;
 }
@@ -261,20 +295,41 @@ function rank() {
 }
 const item = ({ s, v }, extra) => `<li><button class="item" data-go="plot-${s.id}">${badge(v)}<span><b>${esc(title(s))}</b><small>${esc(ward.get(s.ward).name)} ward${extra ? `, ${esc(extra)}` : s.kind === 'open' ? '' : `, ${KIND[s.kind].toLowerCase()}`}</small></span><span class="ha">${s.ha} ha</span></button></li>`;
 function pollution() {
-  return SRC.sources.filter((s) => (S.kind === 'all' || s.kind === S.kind) && (!S.near || s.ward === S.near)).map((s) => ({ s, v: s.v })).sort((a, b) => b.v - a.v || b.s.ha - a.s.ha);
+  return SRC.sources.filter((s) => (S.kind === 'all' || s.kind === S.kind) && (!S.near || s.ward === S.near)).map((s) => ({ s, v: s.v, d: me && metresTo(s) })).sort((a, b) => (me ? a.d - b.d : 0) || b.v - a.v || b.s.ha - a.s.ha);
 }
-const closeText = (s) => { const c = close(s); return [c.schools.length && many(c.schools.length, 'school'), c.hospitals.length && many(c.hospitals.length, 'hospital')].filter(Boolean).join(', ') || 'No mapped school or hospital'; };
-const srcItem = ({ s, v }) => `<li><button class="item" data-go="source-${s.id}">${badge(v)}<span><b>${esc(srcTitle(s))}</b><small>${SOURCE[s.kind].one}. ${closeText(s)} within ${NEAR} m</small></span><span class="ha">${num(s.ha)} ha</span></button></li>`;
-const wardPick = (id, on) => `<label class="f">Ward<select id="${id}"><option value="0">All wards</option>${[...GP.wards].sort((a, b) => a.name.localeCompare(b.name)).map((w) => `<option value="${w.n}"${w.n === on ? ' selected' : ''}>${esc(w.name)}</option>`).join('')}</select></label>`;
+const closeText = (s) => { const c = close(s); return [c.schools.length && many(c.schools.length, 'school'), c.hospitals.length && many(c.hospitals.length, 'hospital')].filter(Boolean).join(', ') || T('No mapped school or hospital'); };
+const srcItem = ({ s, v, d }) => `<li><button class="item" data-go="source-${s.id}">${badge(v)}<span><b>${esc(srcTitle(s))}</b><small>${T(SOURCE[s.kind].one)}. ${T('{0} within {1} m', closeText(s), NEAR)}</small></span><span class="ha">${me ? farText(d) : T('{0} ha', num(s.ha))}</span></button></li>`;
+const wardPick = (id, on) => `<label class="f">${T('Ward')}<select id="${id}"><option value="0">${T('All wards')}</option>${[...GP.wards].sort((a, b) => a.name.localeCompare(b.name)).map((w) => `<option value="${w.n}"${w.n === on ? ' selected' : ''}>${esc(w.name)}</option>`).join('')}</select></label>`;
 
 /** The complaint, written from what the visitor ticked. */
+const mapLink = (s) => `https://www.google.com/maps/search/?api=1&query=${s.lat},${s.lon}`;
+const placeText = (s) => (s.g ? `${srcTitle(s).replace(/^Near /, 'near ')}, ${wardText(s)}` : wardText(s));
+const sawText = (s, c) => [...(c?.seen || []).map((i) => T(SOURCE[s.kind].signs[i])), ...(c?.note?.trim() ? [c.note.trim()] : [])];
+const signed = () => [sender.name.trim(), sender.group.trim(), sender.mobile.trim() && T('Mobile: {0}', sender.mobile.trim())].filter(Boolean);
 function letter(s, c) {
-  const k = SOURCE[s.kind], n = close(s), seen = c?.seen || [], where = s.g ? `${srcTitle(s).replace(/^Near/, 'near')}, ${ward.get(s.ward).name} ward` : c.ward ? `${c.ward} ward` : 'Ahmedabad';
-  return [`To: ${k.to.name}`, `Subject: ${k.subject}, ${where}`, '',
-    `I am writing about ${k.one === 'Cleared in the past year' ? 'a cleared or construction site' : k.one.toLowerCase()} at this location:`, `https://www.google.com/maps/search/?api=1&query=${s.lat},${s.lon}`, '',
-    'What we saw on our visit:', ...seen.map((i) => `- ${k.signs[i]}`), ...(c?.note?.trim() ? [`- ${c.note.trim()}`] : []), '',
-    ...(n.schools.length || n.hospitals.length ? [`Within ${NEAR} metres there ${n.list.length === 1 ? 'is' : 'are'} ${closeText(s).replace(', ', ' and ')}${n.schools.length ? `, including ${n.schools.slice(0, 2).map((x) => x.n).join(' and ')}` : ''}.`, ''] : []),
-    k.rule, '', `${k.ask} Please send us the complaint number and the date of the inspection.`].join('\n');
+  const k = SOURCE[s.kind], n = close(s), schools = n.schools.slice(0, 2).map((x) => x.n).join(T(' and '));
+  return [T('To: {0}', T(k.to.name)), T('Subject: {0}, {1}', T(k.subject), placeText(s)), '',
+    T('I am writing about this location in {0}:', wardText(s)), mapLink(s), '',
+    T('What we saw on {0}:', day(c?.visited || Date.now())), ...sawText(s, c).map((x) => `- ${x}`), '',
+    ...(n.list.length ? [T('Within {0} metres: {1}.', NEAR, closeText(s) + (schools ? `, ${T('including {0}', schools)}` : '')), ''] : []),
+    T(k.rule), '', `${T(k.ask)} ${T('Please send us the complaint number and the date of the inspection.')}`, ...(signed().length ? ['', ...signed()] : [])].join('\n');
+}
+/** For a chat or a phone form, where a long letter gets in the way. */
+function brief(s, c) {
+  const k = SOURCE[s.kind];
+  return `${T(k.subject)}, ${placeText(s)}. ${T('Seen on {0}: {1}.', day(c?.visited || Date.now()), sawText(s, c).join('; ').replace(/\.$/, ''))} ${T(k.ask)} ${mapLink(s)}`;
+}
+function chaser(s, c) {
+  const k = SOURCE[s.kind];
+  return [T('To: {0}', T(k.to.name)), T('Subject: Still not fixed: {0}', `${T(k.subject)}, ${placeText(s)}`), '',
+    [T('I reported this on {0}.', day(c.reported)), c.ref?.trim() && T('Complaint number: {0}.', c.ref.trim()), T('The problem is still there.')].filter(Boolean).join(' '), mapLink(s), '',
+    ...sawText(s, c).map((x) => `- ${x}`), '',
+    T('Please reopen it if it was closed, pass it to a senior officer, and tell us the date by which it will be fixed.'), ...(signed().length ? ['', ...signed()] : [])].join('\n');
+}
+/** The first two lines of a letter are its address and subject, which an email keeps apart. */
+function mailto(to, text) {
+  const [, subject, , ...body] = text.split('\n');
+  return `mailto:${to}?subject=${encodeURIComponent(subject.replace(/^[^:]*: /, ''))}&body=${encodeURIComponent(body.join('\r\n'))}`;
 }
 const facts = (o, extra) => KEYS.map((k, i) => `<div class="fact"><p><b>${FACTORS[k].label}</b><span>${extra[k]}</span></p><div class="bar" role="img" aria-label="Higher than ${o.f[i]}% of the city"><i style="width:${o.f[i]}%"></i></div></div>`).join('');
 const degrees = (d) => (Math.abs(d) < 0.25 ? 'About the city middle' : `${Math.abs(d).toFixed(1)}°C ${d > 0 ? 'hotter' : 'cooler'} ground than the city middle`);
@@ -284,36 +339,47 @@ const sliders = () => `<div class="box"><h3>What matters most?</h3>
   ${KEYS.map((k, i) => `<div class="slide"><label for="w-${k}">${FACTORS[k].label}</label><input type="range" id="w-${k}" data-w="${i}" min="0" max="10" value="${S.w[i]}"><output id="o-${k}">${share(i)}</output></div>`).join('')}</div>`;
 const share = (i) => { const t = S.w.reduce((a, b) => a + b, 0); return `${t ? Math.round((S.w[i] / t) * 100) : 0}%`; };
 
+const englishOnly = () => (lang === 'gu' ? `<p class="sm soft">${T('This section is in English for now.')}</p>` : '');
 const views = {
   sources() {
-    const n = SRC.sources.filter((s) => s.kind === 'dust').length, m = GP.stations.find((x) => x.name === 'Maninagar') || GP.stations[0];
-    return `<h2>Find it, visit it, get it fixed</h2>
-      <p>Satellite photos show <b>${n} places</b> where ground was cleared in the past year, often for building. Those closest to people and schools come first.</p>
-      <div class="box"><h3>Saw burning or smoke yourself?</h3><p class="sm soft">Satellites miss small fires. Put it on the map and write the complaint.</p>
-      <div class="row" style="margin-top:10px">${OWN.map((k) => `<button class="btn" data-pick="${k}">${SOURCE[k].label}</button>`).join('')}</div></div>
-      <p class="sm soft">Best time to look: after dark. On winter nights fine dust at ${esc(m.name)} is around ${Math.round(Math.max(...m.hour))}, against ${Math.round(Math.min(...m.hour))} in the late afternoon. <button class="link in" data-go="guide">See the hours</button></p>
-      <div class="two"><label class="f">Show<select id="kind"><option value="all">Everything</option>${['dust', 'industry', 'dump'].map((k) => `<option value="${k}"${S.kind === k ? ' selected' : ''}>${SOURCE[k].label}</option>`).join('')}</select></label>${wardPick('near', S.near)}</div>
-      <h3 id="count"></h3><div id="list"></div>`;
+    const m = GP.stations.find((x) => x.name === 'Maninagar') || GP.stations[0];
+    return `<h2>${T('Find it, visit it, get it fixed')}</h2>
+      <ol class="steps"><li>${T('Pick one of {0} places found in satellite photos.', SRC.sources.length)}</li><li>${T('Visit it and tick what you see.')}</li><li>${T('Send the complaint it writes for you, then follow up here.')}</li></ol>
+      <div class="box"><h3>${T('Saw burning, smoke or dust yourself?')}</h3><p class="sm soft">${T('Satellites miss small fires. Report it from where you are standing.')}</p>
+      <div class="row" style="margin-top:10px">${OWN.map((k) => `<button class="btn" data-pick="${k}">${T(SOURCE[k].label)}</button>`).join('')}</div></div>
+      <div class="two"><label class="f">${T('Show')}<select id="kind"><option value="all">${T('Everything')}</option>${['dust', 'industry', 'dump'].map((k) => `<option value="${k}"${S.kind === k ? ' selected' : ''}>${T(SOURCE[k].label)}</option>`).join('')}</select></label>${wardPick('near', S.near)}</div>
+      <div class="row"><button class="btn${me ? '' : ' go'}" id="nearme">${T(me ? 'Show the most people first' : 'Closest to me')}</button><span class="sm" id="where" role="status">${me ? T('Sorted by distance from you') : ''}</span></div>
+      <h3 id="count"></h3><p class="sm soft">${T('The number shows how many people, schools and hospitals are close, compared with the other places. 100 is the most.')}</p><div id="list"></div>
+      <p class="sm soft">${T('Best time to look: after dark. On winter nights fine dust at {0} is around {1}, against {2} in the late afternoon.', esc(m.name), Math.round(Math.max(...m.hour)), Math.round(Math.min(...m.hour)))} <button class="link in" data-go="guide">${T('See the hours')}</button></p>`;
   },
   source() {
-    const s = src, k = SOURCE[s.kind], key = s.g ? `source-${s.id}` : `own-${s.id}`, c = cases[key], n = close(s), seen = c?.seen || [];
-    const ready = seen.length || c?.note?.trim();
-    return `<button class="link" data-go="${s.g ? 'sources' : 'cases'}">Back to ${s.g ? 'all sources' : 'my cases'}</button>
-      <div class="row" style="flex-wrap:nowrap">${s.g ? badge(s.v) : ''}<div><h2>${esc(s.g ? srcTitle(s) : c.title)}</h2><p class="soft">${s.g ? `${k.one}. ${num(s.ha)} hectares, ${esc(ward.get(s.ward).name)} ward.` : `Added by you on ${day(c.added)}.`}</p></div></div>
-      ${s.kind === 'dust' && s.g ? `<div class="shots"><figure><canvas id="shot-old" width="380" height="300" role="img" aria-label="Satellite photo from last December"></canvas><figcaption>December 2025</figcaption></figure><figure><canvas id="shot-new" width="380" height="300" role="img" aria-label="Satellite photo from this December"></canvas><figcaption>December 2026</figcaption></figure></div>` : ''}
-      <div class="row"><a class="btn" href="https://www.google.com/maps/search/?api=1&query=${s.lat},${s.lon}" target="_blank" rel="noopener">Open in Google Maps</a>
-      <button class="btn${c ? '' : ' go'}" id="follow">${c ? 'Remove from my cases' : 'Add to my cases'}</button>${s.g ? '' : '<button class="btn" id="movepin">Move the pin</button>'}</div>
-      <div class="fact"><h3>Who is close, within ${NEAR} m</h3><p style="display:block">${s.g ? `About ${num(s.ppl)} people. ` : ''}${closeText(s)}.</p>${n.list.length ? `<ul class="plain sm">${n.list.slice(0, 5).map((x) => `<li>${esc(x.n)}, ${x.d < 10 ? 'at the edge' : `${Math.round(x.d / 10) * 10} m`}</li>`).join('')}</ul>` : ''}</div>
-      <div class="fact"><h3>What did you see there?</h3><p class="sm soft" style="display:block">${s.g ? 'A photo from space is not proof of pollution. Visit first, then tick what you find.' : 'Tick all that apply.'}</p>
-      ${k.signs.map((t, i) => `<label class="check"><input type="checkbox" id="sign-${i}" data-sign="${i}"${seen.includes(i) ? ' checked' : ''}> ${t}</label>`).join('')}
-      <label class="f">Anything else, such as the date and time<textarea id="note" rows="2">${esc(c?.note || '')}</textarea></label></div>
-      <div class="fact" id="complaint">${complaint(s, c, ready)}</div>
-      <div id="tracker">${c ? tracker(c) : ''}</div>
-      <p class="sm soft">Location ${s.lat}, ${s.lon}</p>`;
+    const s = src, k = SOURCE[s.kind], c = cases[keyNow()], n = close(s), seen = c?.seen || [];
+    return `<button class="link" data-go="${s.g ? 'sources' : 'cases'}">${T(s.g ? 'Back to all sources' : 'Back to my cases')}</button>
+      <div class="row" style="flex-wrap:nowrap">${s.g ? badge(s.v) : ''}<div><h2>${esc(s.g ? srcTitle(s) : caseTitle(c))}</h2><p class="soft">${s.g ? `${T(k.one)}. ${T('{0} hectares', num(s.ha))}, ` : `${T('Added by you on {0}.', day(c.added))} `}${esc(wardText(s))}.${me ? ` ${farText(metresTo(s))}.` : ''}</p></div></div>
+      ${s.kind === 'dust' && s.g ? `<div class="shots"><figure><canvas id="shot-old" width="380" height="300" role="img" aria-label="Satellite photo from last December"></canvas><figcaption>${T('December 2025')}</figcaption></figure><figure><canvas id="shot-new" width="380" height="300" role="img" aria-label="Satellite photo from this December"></canvas><figcaption>${T('December 2026')}</figcaption></figure></div>` : ''}
+      <div class="row"><a class="btn" href="https://www.google.com/maps/dir/?api=1&destination=${s.lat},${s.lon}" target="_blank" rel="noopener">${T('Directions')}</a>
+      <button class="btn${c ? '' : ' go'}" id="follow">${T(c ? 'Remove from my cases' : 'Add to my cases')}</button>${s.g ? '' : `<button class="btn" id="movepin">${T('Move the pin')}</button>`}
+      <button class="btn" id="send">${T('Send to a teammate')}</button><span class="sm" id="sent" role="status"></span></div>
+      <div class="fact"><h3>${T('Who is close, within {0} m', NEAR)}</h3><p style="display:block">${s.g ? `${T('About {0} people.', num(s.ppl))} ` : ''}${closeText(s)}.</p>${n.list.length ? `<ul class="plain sm">${n.list.slice(0, 5).map((x) => `<li>${x.d < 10 ? T('{0}, at the edge', esc(x.n)) : T('{0}, {1} m', esc(x.n), Math.round(x.d / 10) * 10)}</li>`).join('')}</ul>` : ''}</div>
+      ${s.kind === 'industry' && s.ha > 20 && !ready(c) ? `<div class="box"><h3>${T('Report one factory, not the whole area')}</h3><p class="sm" style="margin:6px 0 10px">${T('This area is {0} hectares. An inspector needs the exact spot, so stand near the smoke and mark it.', num(s.ha))} ${T('Go in pairs and stay outside the gate.')}</p><button class="btn go" data-pick="smoke">${T('Mark the smoke')}</button></div>` : `<div class="fact"><h3>${T('What did you see there?')}</h3><p class="sm soft" style="display:block">${T(s.g ? 'A photo from space is not proof of pollution. Visit first, then tick what you find.' : 'Tick all that apply.')} ${T('Go in pairs and stay outside the gate.')}</p>
+      ${k.signs.map((t, i) => `<label class="check"><input type="checkbox" id="sign-${i}" data-sign="${i}"${seen.includes(i) ? ' checked' : ''}> ${T(t)}</label>`).join('')}
+      <label class="f">${T('Anything else, such as the time or a landmark')}<textarea id="note" rows="2">${esc(c?.note || '')}</textarea></label></div>
+      <div class="fact" id="complaint">${complaint(s, c)}</div>`}
+      <div id="tracker">${c ? tracker(s, c) : ''}</div>
+      <p class="sm soft">${T('Location {0}, {1}', s.lat, s.lon)}</p>`;
+  },
+  gift() {
+    if (!gift) return `<h2>${T('This link is damaged or from an older version.')}</h2><button class="btn go" data-go="sources">${T('Find a pollution source')}</button>`;
+    const [key, c] = gift, saw = c.type === 'plot' ? [] : sawText(c, c);
+    return `<p class="soft">${T('Shared with you')}</p><h2>${esc(caseTitle(c))}</h2>
+      <p>${T('A teammate sent you this place.')} ${cases[key] ? T('You already follow this place. Adding it replaces your notes with theirs.') : ''}</p>
+      <p>${T('Status')}: <b>${T(c.status)}</b>${c.reported ? `. ${T('Reported {0}.', day(c.reported))}` : ''}${c.ref ? ` ${T('Complaint number: {0}.', esc(c.ref))}` : ''}</p>
+      ${saw.length ? `<div class="fact"><h3>${T('What they saw')}</h3><ul class="plain">${saw.map((x) => `<li>${esc(x)}</li>`).join('')}</ul></div>` : ''}
+      <div class="row"><button class="btn go" id="accept">${T(cases[key] ? 'Replace mine with this' : 'Add it to my cases')}</button><button class="btn" data-go="sources">${T('Not now')}</button></div>`;
   },
   trees() {
     const mins = [[0.2, 'Any size'], [0.25, '0.25 ha and up'], [0.5, '0.5 ha and up'], [1, '1 ha and up'], [2, '2 ha and up']];
-    return `<h2>Where would shade help most?</h2>
+    return `${englishOnly()}<h2>Where would shade help most?</h2>
       <p class="soft">Trees cool a street. They do little for dirty air, so use this for heat. The number is how much a spot needs shade, out of 100. <button class="link in" data-go="wards">Compare wards</button></p>
       ${sliders()}
       <div class="two">${wardPick('ward', S.ward)}
@@ -367,14 +433,17 @@ const views = {
   },
   cases() {
     const all = Object.entries(cases), due = all.filter(([, c]) => overdue(c)).length;
-    if (!all.length) return `<h2>No cases yet</h2><p>A case is a place you are following. Add one from Pollution or Trees, then keep your notes, complaint number and follow-ups here.</p><button class="btn go" data-go="sources">Find a pollution source</button>`;
-    const fixed = all.filter(([, c]) => c.status === 'Fixed').length, sent = all.filter(([, c]) => c.reported).length;
-    const row = ([key, c]) => `<li><button class="item case" data-go="${key}"><span><b>${esc(c.title)}</b><small>${c.type === 'plot' ? 'Tree plot' : SOURCE[c.kind].one}</small></span><span class="ha${overdue(c) ? ' due' : ''}">${c.status}${overdue(c) ? '<br>Follow up now' : c.status === 'Reported' ? `<br><small>${day(c.reported)}</small>` : ''}</span></button></li>`;
-    return `<h2>${due ? `${many(due, 'complaint')} to follow up` : many(all.length, 'case')}</h2>
-      <p class="soft">${sent ? `${sent} reported, ${fixed} fixed. ` : ''}Saved in this browser only, so copy the list to share it.</p>
-      <div class="row"><button class="btn go" id="copy">Copy list</button>${window.claude ? '' : '<button class="btn" id="csv">Download as CSV</button>'}</div>
-      <p class="sm" id="said" role="status"></p>
-      <ol class="list">${all.sort((a, b) => overdue(b[1]) - overdue(a[1])).map(row).join('')}</ol>`;
+    const files = `<button class="btn" id="openbackup">${T('Open a backup')}</button><input type="file" id="restore" accept=".json,application/json" aria-label="${T('Open a backup')}" hidden>`;
+    if (!all.length) return `<h2>${T('No cases yet')}</h2><p>${T('A case is a place you are following. Add one from Pollution or Trees, then keep your notes, complaint number and follow-ups here.')}</p><div class="row"><button class="btn go" data-go="sources">${T('Find a pollution source')}</button>${files}</div><p class="sm" id="said" role="status"></p>`;
+    const fixed = all.filter(([, c]) => c.status === 'Fixed').length, sent = all.filter(([, c]) => c.reported).length, stops = stopsToCheck();
+    const row = ([key, c]) => `<li><button class="item case" data-go="${key}"><span><b>${esc(caseTitle(c))}</b><small>${c.type === 'plot' ? T('Tree plot') : T(SOURCE[c.kind].one)}</small></span><span class="ha${overdue(c) ? ' due' : ''}">${T(c.status)}${overdue(c) ? `<br>${T('Follow up now')}` : c.status === 'Reported' ? `<br><small>${day(c.reported)}</small>` : ''}</span></button></li>`;
+    return `<h2>${due ? many(due, 'complaint', ' to follow up') : many(all.length, 'case')}</h2>
+      <p class="soft">${sent ? `${T('{0} reported, {1} fixed.', sent, fixed)} ` : ''}${T('Kept on this phone or computer only.')}</p>
+      ${stops.length > 1 ? `<div><a class="btn go" id="route" target="_blank" rel="noopener" href="https://www.google.com/maps/dir/?api=1&destination=${stops.at(-1)}&waypoints=${stops.slice(0, -1).join('%7C')}">${T('Route for the places to check')}</a><p class="sm soft" style="margin-top:6px">${T('Opens Google Maps with the first {0} stops.', stops.length)}</p></div>` : ''}
+      <ol class="list">${all.sort((a, b) => overdue(b[1]) - overdue(a[1])).map(row).join('')}</ol>
+      <h3>${T('Share and back up')}</h3><p class="sm soft">${T('A backup file moves your cases to another phone or to a teammate.')}</p>
+      <div class="row"><button class="btn" id="copy">${T('Copy list')}</button>${window.claude ? '' : `<button class="btn" id="csv">${T('Download for Excel')}</button><button class="btn" id="backup">${T('Save a backup')}</button>`}${files}</div>
+      <p class="sm" id="said" role="status"></p>`;
   },
   guide() {
     const parts = [
@@ -387,7 +456,7 @@ const views = {
       ['Home cooking and heating', 1850, 'Help families who still cook on wood or coal move to gas.'],
     ], all = parts.reduce((a, p) => a + p[1], 0), m = GP.stations.find((x) => x.name === 'Maninagar') || GP.stations[0], top = Math.max(...m.hour);
     const hour = (h) => `${h % 12 || 12} ${h < 12 ? 'am' : 'pm'}`, hi = m.hour.indexOf(top), lo = m.hour.indexOf(Math.min(...m.hour));
-    return `<div class="about"><h2>What cuts pollution here</h2>
+    return `<div class="about">${englishOnly()}<h2>What cuts pollution here</h2>
       <p>Fine dust (PM2.5) released in and around Ahmedabad, by source, and what a small team can do about each.</p>
       ${parts.map(([n, v, t]) => `<div class="fact"><p><b>${n}</b><span>${Math.round((v / all) * 100)}%</span></p><div class="bar"><i style="width:${(v / parts[0][1]) * 100}%"></i></div><p class="sm" style="display:block;margin-top:6px">${t}</p></div>`).join('')}
       <p class="sm soft">2018 estimate for a 50 by 50 km area by <a href="https://urbanemissions.info/india-apna/ahmedabad-india/" target="_blank" rel="noopener">UrbanEmissions</a>. It is the newest one we found.</p>
@@ -409,17 +478,40 @@ const views = {
       <p class="sm">Built ${day(GP.built + 'T00:00')} from open data: Copernicus Sentinel-2 and Sentinel-5P, USGS Landsat 8 (May 2019 to 2021), ESA WorldCover 2021, Overture Maps and OpenStreetMap (ODbL), <a href="https://github.com/datameet/Municipal_Spatial_Data" target="_blank" rel="noopener">DataMeet</a> ward map (CC BY 4.0), <a href="https://openaq.org" target="_blank" rel="noopener">OpenAQ</a> and CPCB monitors, and live air from <a href="https://open-meteo.com" target="_blank" rel="noopener">Open-Meteo</a> (CC BY 4.0), which uses the Copernicus CAMS forecast.</p></div>`;
   },
 };
-function complaint(s, c, ready) {
+const ready = (c) => !!c && (c.seen.length > 0 || !!c.note.trim());
+const field = (id, label, more) => `<label class="f">${T(label)}<input id="${id}" value="${esc(sender[id.slice(3)])}" ${more}></label>`;
+function complaint(s, c) {
   const k = SOURCE[s.kind];
-  return ready ? `<h3>Your complaint</h3><textarea id="letter" rows="12" readonly aria-label="Complaint text">${esc(letter(s, c))}</textarea>
-    <div class="row"><button class="btn go" id="copyletter">Copy complaint</button><span class="sm" id="said" role="status"></span></div>
-    <p class="sm" style="display:block;margin-top:10px">Send it to the ${k.to.name}:</p><ul class="plain sm">${k.to.how}</ul>`
-    : `<h3>Your complaint</h3><p class="soft" style="display:block">Tick something above and the complaint writes itself here, addressed to the ${k.to.name}.</p>`;
+  if (!ready(c)) return `<h3>${T('Your complaint')}</h3><p class="soft" style="display:block">${T('Tick something above and the complaint writes itself here, addressed to the {0}.', T(k.to.name))}</p>`;
+  return `<h3>${T('Your complaint')}</h3>
+    <div class="two" style="margin-top:8px">${field('by-name', 'Your name', 'autocomplete="name"')}${field('by-mobile', 'Mobile number', 'inputmode="tel" autocomplete="tel"')}</div>${field('by-group', 'Group or NGO (optional)', 'autocomplete="organization"')}
+    <p class="sm soft" style="display:block;margin:6px 0 12px">${T('The city needs a name and mobile number to register it. They stay on this device and go only into the complaint you send.')}</p>
+    <textarea id="letter" rows="12" readonly aria-label="${T('Complaint text')}">${esc(letter(s, c))}</textarea>
+    <div class="row" style="margin-top:10px"><a class="btn go" id="mail" href="${esc(mailto(k.to.mail, letter(s, c)))}">${T('Email it')}</a><button class="btn" id="copyletter">${T('Copy it')}</button><button class="btn" id="copybrief">${T('Copy a short version')}</button></div>
+    <p class="sm" id="said" role="status" style="display:block;margin-top:8px">${signedOff() ? '' : `<b class="due">${T('Add your name and mobile number first, or it may not be registered.')}</b>`}</p>
+    <p class="sm soft" style="display:block">${T('Attach your photos before you send. If the email opens empty, copy the text and paste it.')}</p>
+    <h3 style="margin-top:14px">${T('Other ways to send it')}</h3><ul class="plain sm">${k.to.ways(s).map((x) => `<li>${x}</li>`).join('')}</ul>`;
 }
-const tracker = (c) => `<div class="box"><h3>Follow-up</h3>
-  <div class="two" style="margin-top:8px"><label class="f">Status<select id="status">${STATUS.air.map((t) => `<option${t === c.status ? ' selected' : ''}>${t}</option>`).join('')}</select></label>
-  <label class="f">Complaint number<input id="ref" value="${esc(c.ref || '')}" autocomplete="off"></label></div>
-  <p class="sm" style="margin-top:8px">${overdue(c) ? `<b class="due">Reported ${day(c.reported)}${c.chased ? `, last followed up ${day(c.chased)}` : ''}. Time to call and quote the number.</b><button class="btn" id="chased" style="display:block;margin-top:10px">I followed up today</button>` : c.reported ? `Reported ${day(c.reported)}${c.chased ? `, last followed up ${day(c.chased)}` : ''}. If nothing has changed after ${FOLLOW_UP_DAYS} days, follow up.` : `Set the status to Reported once you send it, and it will show here when a follow-up is due.`}</p></div>`;
+const signedOff = () => !!sender.name.trim() && sender.mobile.replace(/\D/g, '').length >= 10;
+/** Keep the letter and the email link up to date while the name is being typed. */
+function rewrite() {
+  if (!$('#letter')) return;
+  const c = cases[keyNow()], text = letter(src, c);
+  $('#letter').value = text;
+  $('#mail').href = mailto(SOURCE[src.kind].to.mail, text);
+  if (signedOff()) $('#said').textContent = '';
+  if ($('#chasemail')) $('#chasemail').href = mailto(SOURCE[src.kind].to.mail, chaser(src, c));
+}
+function tracker(s, c) {
+  const city = SOURCE[s.kind].to === AMC, live = c.status === 'Reported' && c.reported;
+  return `<div class="box"><h3>${T('Follow-up')}</h3>
+  ${c.status === 'To check' && ready(c) ? `<button class="btn go" id="reported" style="margin-top:8px">${T('I have sent it')}</button>` : ''}
+  <div class="two" style="margin-top:8px"><label class="f">${T('Status')}<select id="status">${STATUS.air.map((t) => `<option value="${t}"${t === c.status ? ' selected' : ''}>${T(t)}</option>`).join('')}</select></label>
+  <label class="f">${T('Complaint number')}<input id="ref" value="${esc(c.ref || '')}" autocomplete="off"></label></div>
+  ${c.reported ? `<p class="sm" style="margin-top:8px">${T('Reported {0}.', day(c.reported))} ${c.chased ? T('Last followed up {0}.', day(c.chased)) : ''} ${overdue(c) ? `<b class="due">${T('Time to follow up and quote the number.')}</b>` : live ? T('If nothing has changed after {0} days, follow up.', FOLLOW_UP_DAYS) : ''} ${live && !c.ref ? T('Save the complaint number when it arrives by SMS.') : ''}</p>` : `<p class="sm" style="margin-top:8px">${T('Set the status to Reported once you send it, and it will show here when a follow-up is due.')}</p>`}
+  ${live && city ? `<p class="sm" style="margin-top:8px">${T('If the city closes it but the problem is still there, reopen it within 24 hours: call {0} and give the number.', call(LINE, LINE))}</p>` : ''}
+  ${live ? `<div class="row" style="margin-top:10px"><a class="btn" id="chasemail" href="${esc(mailto(SOURCE[s.kind].to.mail, chaser(s, c)))}">${T('Email a follow-up')}</a><button class="btn" id="copychaser">${T('Copy a follow-up')}</button>${overdue(c) ? `<button class="btn" id="chased">${T('I followed up today')}</button>` : ''}</div><p class="sm" id="chasesaid" role="status"></p>` : ''}</div>`;
+}
 /** Two satellite photos of the same spot, a year apart. */
 const photos = {};
 const photo = (n) => (photos[n] ??= new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = no; i.src = `data/${n}.webp`; }));
@@ -444,9 +536,9 @@ const wardItems = () => GP.wards.map((w) => ({ w, v: score(w.f) })).sort((a, b) 
 function fillList() {
   if (!$('#list')) return;
   const src = tab === 'sources', rows = src ? pollution() : ranked, n = rows.length;
-  $('#count').textContent = n ? many(n, src ? 'place' : 'plot') : 'Nothing matches';
-  $('#list').innerHTML = n ? `<ol class="list">${rows.slice(0, shown).map((x) => (src ? srcItem(x) : item(x))).join('')}</ol>${n > shown ? '<button class="btn" id="more" style="margin-top:14px">Show more</button>' : ''}`
-    : src ? '<p>Try all wards, or show everything.</p>' : `<p>Try a smaller plot size${S.ward ? ', or all wards' : ''}.${S.farm ? '' : ' Turning on likely farmland adds more ground.'}</p>`;
+  $('#count').textContent = n ? many(n, src ? 'place' : 'plot') : T('Nothing matches');
+  $('#list').innerHTML = n ? `<ol class="list">${rows.slice(0, shown).map((x) => (src ? srcItem(x) : item(x))).join('')}</ol>${n > shown ? `<button class="btn" id="more" style="margin-top:14px">${T('Show more')}</button>` : ''}`
+    : src ? `<p>${T('Try all wards, or show everything.')}</p>` : `<p>Try a smaller plot size${S.ward ? ', or all wards' : ''}.${S.farm ? '' : ' Turning on likely farmland adds more ground.'}</p>`;
 }
 /** Redraw everything that depends on the sliders or filters, without touching the control in use. */
 function refresh() {
@@ -460,9 +552,9 @@ function refresh() {
   drawWards();
 }
 function render() {
-  const kind = src ? 'source' : open ? 'plot' : tab === 'wards' && openWard ? 'ward' : tab, n = Object.keys(cases).length;
+  const kind = tab === 'gift' ? 'gift' : src ? 'source' : open ? 'plot' : tab === 'wards' && openWard ? 'ward' : tab, n = Object.keys(cases).length;
   const on = tab === 'wards' ? 'trees' : tab;
-  $('#tabs').innerHTML = [['sources', 'Pollution'], ['trees', 'Trees'], ['cases', `My cases${n ? ` (${n})` : ''}`], ['guide', 'Guide']]
+  $('#tabs').innerHTML = [['sources', T('Pollution')], ['trees', T('Trees')], ['cases', `${T('My cases')}${n ? ` (${n})` : ''}`], ['guide', T('Guide')]]
     .map(([id, t]) => `<button id="tab-${id}" data-go="${id}" aria-current="${id === on}">${t}</button>`).join('');
   $('#view').innerHTML = views[kind]();
   fillList();
@@ -471,23 +563,27 @@ function render() {
 }
 
 /* ---------- moving around: the address keeps the open plot or ward, so it can be shared */
+let gift = null; // a case someone sent, waiting to be added
 const go = (h) => { if (location.hash === `#${h}`) route(); else location.hash = h; };
 let listTop = 0;
 function route() {
+  gift = null;
   const h = location.hash.slice(1), [, type, id] = h.match(/^(plot|ward|source|own)-(\d+)$/) || [];
   const scroller = narrow.matches ? document.scrollingElement : $('#view');
   const wasList = !open && !src && !openWard ? tab : null, wasTop = scroller.scrollTop, from = tab;
   open = type === 'plot' ? site.get(id) || null : null;
   src = type === 'source' ? source.get(id) || null : type === 'own' ? cases[h] || null : null;
   openWard = type === 'ward' && ward.has(+id) ? +id : null;
-  tab = open ? 'trees' : src ? (src.g ? 'sources' : 'cases') : openWard ? 'wards' : views[h] && !['source', 'plot', 'ward'].includes(h) ? h : 'sources';
+  tab = open ? 'trees' : src ? (src.g ? 'sources' : 'cases') : openWard ? 'wards' : views[h] && !['source', 'plot', 'ward', 'gift'].includes(h) ? h : 'sources';
+  if (h.startsWith('add-')) { tab = 'gift'; gift = unpack(h.slice(4)); }
   if (wasList && (open || src || openWard)) listTop = wasTop;
   if (from !== tab) shown = 30;
   if (picking) pick(null);
   render();
   drawPlots(); drawWards(); drawFocus();
   const at = open || src;
-  if (at) move(() => (at.ha > 20 ? map.fitBounds(L.latLngBounds(at.g.flat()), { padding: [30, 30], animate: !calm }) : map.setView([at.lat, at.lon], Math.max(map.getZoom(), 15.5), { animate: !calm })));
+  if (gift) move(() => map.setView([gift[1].lat, gift[1].lon], 15.5, { animate: false }));
+  else if (at) move(() => (at.ha > 20 ? map.fitBounds(L.latLngBounds(at.g.flat()), { padding: [30, 30], animate: !calm }) : map.setView([at.lat, at.lon], Math.max(map.getZoom(), 15.5), { animate: !calm })));
   else if (openWard) move(() => map.fitBounds(L.latLngBounds(ward.get(openWard).g.flat()), { padding: [30, 30], animate: !calm }));
   else if (from !== tab) move(() => map.fitBounds(cityBox, { padding: [6, 6], animate: !calm }));
   scroller.scrollTop = !at && !openWard && !wasList && from === tab ? listTop : 0;
@@ -496,7 +592,47 @@ function route() {
 addEventListener('hashchange', route);
 
 /* ---------- shortlist */
-const persist = () => store.set('greenpulse.cases', cases);
+const persist = () => store.set('greenpulse.cases', Object.fromEntries(Object.entries(cases).map(([k, { close: _, ...c }]) => [k, c])));
+/** The next places to check, up to four, each the nearest to the one before. */
+function stopsToCheck() {
+  const left = Object.values(cases).filter((c) => c.status === 'To check' || c.status === 'To visit'), stops = [];
+  let from = me || left[0];
+  while (left.length && stops.length < 4) {
+    left.sort((a, b) => metres(a, from) - metres(b, from));
+    from = left.shift();
+    stops.push(`${from.lat},${from.lon}`);
+  }
+  return stops;
+}
+/** Take a case from a link or a file and keep only what a case can hold. Gives [key, case], or null. */
+function clean(raw) {
+  if (!raw || typeof raw !== 'object' || !['plot', 'source', 'own'].includes(raw.type) || !/^\d{1,20}$/.test(raw.id)) return null;
+  const own = raw.type === 'own', plot = raw.type === 'plot', text = (x, n) => (typeof x === 'string' ? x.slice(0, n) : ''), date = (x) => (typeof x === 'string' && Number.isFinite(Date.parse(x)) ? new Date(x).toISOString() : undefined);
+  if (!(own ? OWN : Object.keys(plot ? KIND : SOURCE)).includes(raw.kind)) return null;
+  if (!Number.isFinite(raw.lat) || !Number.isFinite(raw.lon) || !L.latLngBounds(GP.bounds).contains([raw.lat, raw.lon])) return null;
+  const states = plot ? STATUS.tree : STATUS.air, w = GP.wards.find((x) => inside(raw.lat, raw.lon, x.g));
+  const c = { type: raw.type, id: String(raw.id), kind: raw.kind, status: states.includes(raw.status) ? raw.status : states[0], note: text(raw.note, 2000), seen: plot || !Array.isArray(raw.seen) ? [] : [...new Set(raw.seen)].filter((i) => SOURCE[raw.kind].signs[i] && Number.isInteger(i)).sort(),
+    lat: raw.lat, lon: raw.lon, title: text(raw.title, 200) || 'Place', added: date(raw.added) || new Date().toISOString() };
+  if (own) c.ward = w ? w.name : '';
+  for (const k of ['reported', 'chased', 'visited']) if (date(raw[k])) c[k] = date(raw[k]);
+  if (text(raw.ref, 80)) c.ref = text(raw.ref, 80);
+  if (c.status === 'Reported' && !c.reported) c.reported = c.added;
+  const key = settle(c, `${c.type}-${c.id}`), pool = plot ? site : source;
+  return own || pool.has(c.id) ? [key, c] : null;
+}
+const pack = (c) => { const { close: _, ...rest } = c; return btoa(String.fromCharCode(...new TextEncoder().encode(JSON.stringify(rest)))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''); };
+function unpack(text) {
+  try { return clean(JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(text.replace(/-/g, '+').replace(/_/g, '/')), (x) => x.charCodeAt(0))))); } catch { return null; }
+}
+function save(name, type, text) {
+  const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(new Blob([text], { type })), download: name });
+  a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+}
+/** Copy text, or select it for the visitor to copy by hand. */
+async function copy(text, box, done = 'Copied') {
+  try { await navigator.clipboard.writeText(text); box.textContent = T(done); return; } catch { /* fall through */ }
+  if ($('#letter') && $('#letter').value === text) { $('#letter').select(); box.textContent = T('Press copy on the selected text.'); } else box.textContent = T('This browser blocked copying.');
+}
 function table(sep) {
   const cell = (x) => { let t = String(x).replace(/[\t\r\n]+/g, ' '); if (/^[=+@-]/.test(t) && Number.isNaN(Number(t))) t = `'${t}`; return sep === ',' ? `"${t.replace(/"/g, '""')}"` : t; };
   const head = ['Place', 'Type', 'Ward', 'Hectares', 'Status', 'Reported on', 'Complaint number', 'What was seen', 'Notes', 'Latitude', 'Longitude', 'Map link'];
@@ -526,24 +662,58 @@ document.addEventListener('click', async (e) => {
     const key = keyNow();
     if (cases[key]) { delete cases[key]; persist(); if (src && !src.g) return go('cases'); } else follow();
     render(); drawPlots(); $('#follow').focus({ preventScroll: true });
-  } else if (b.id === 'copyletter') {
-    const say = (t) => { $('#said').textContent = t; };
-    try { await navigator.clipboard.writeText($('#letter').value); say('Copied'); } catch { $('#letter').select(); say('Press copy on the selected text.'); }
-  } else if (b.id === 'copy') {
-    try { await navigator.clipboard.writeText(table('\t')); $('#said').textContent = 'Copied. Paste it into a sheet or a message.'; }
-    catch { $('#said').textContent = 'This browser blocked copying.'; }
-  } else if (b.id === 'csv') {
-    const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(new Blob(['\ufeff' + table(',')], { type: 'text/csv' })), download: 'greenpulse-cases.csv' });
-    a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
-  }
+  } else if (b.id === 'nearme') {
+    if (me) { me = null; here.clearLayers(); render(); drawPlots(); return; }
+    const at = await locate($('#where'));
+    if (!at || tab !== 'sources' || src) return;
+    shown = 30; render(); drawPlots();
+    move(() => map.setView([at.lat, at.lon], 13, { animate: !calm }));
+    $('#nearme').focus({ preventScroll: true });
+  } else if (b.id === 'herenow') {
+    const at = await locate($('#hint span'));
+    if (at && picking) placePin(at.lat, at.lon);
+  } else if (b.id === 'lang') {
+    lang = lang === 'gu' ? 'en' : 'gu'; store.set('greenpulse.lang', lang);
+    speak(); setLayer(layer); render(); drawPlots(); showAir();
+  } else if (b.id === 'send') {
+    const c = cases[keyNow()], url = `${location.href.split('#')[0]}#${c ? `add-${pack(c)}` : keyNow()}`, name = src.g ? srcTitle(src) : caseTitle(c);
+    if (navigator.share) { try { await navigator.share({ title: `GreenPulse: ${name}`, url }); return; } catch (e) { if (e.name === 'AbortError') return; } }
+    await copy(url, $('#sent'), 'Link copied. Paste it in a message.');
+  } else if (b.id === 'accept') {
+    const [key, c] = gift;
+    cases[key] = c; persist(); go(key);
+  } else if (b.id === 'reported') report('Reported');
+  else if (b.id === 'copyletter') copy($('#letter').value, $('#said'));
+  else if (b.id === 'copybrief') copy(brief(src, cases[keyNow()]), $('#said'));
+  else if (b.id === 'copychaser') copy(chaser(src, cases[keyNow()]), $('#chasesaid'));
+  else if (b.id === 'copy') copy(table('\t'), $('#said'), 'Copied. Paste it into a sheet or a message.');
+  else if (b.id === 'csv') save('greenpulse-cases.csv', 'text/csv', '\ufeff' + table(','));
+  else if (b.id === 'openbackup') $('#restore').click();
+  else if (b.id === 'backup') save(`greenpulse-backup-${new Date().toISOString().slice(0, 10)}.json`, 'application/json', JSON.stringify({ greenpulse: 1, cases: Object.values(cases).map(({ close: _, ...c }) => c) }, null, 1));
 });
+/** Set a status and the dates that go with it. */
+function report(status) {
+  const c = follow();
+  c.status = status;
+  if (status === 'Reported') { c.reported = new Date().toISOString(); delete c.chased; } else if (status === 'To check') { delete c.reported; delete c.chased; }
+  persist(); render(); drawPlots();
+  $(status === 'Reported' && $('#ref') ? '#ref' : '#status').focus({ preventScroll: true });
+}
+async function restore(file) {
+  let list; try { const d = JSON.parse(await file.text()); list = d.greenpulse && Array.isArray(d.cases) ? d.cases.map(clean).filter(Boolean) : null; } catch { list = null; }
+  if (!list) { $('#said').textContent = T('That file is not a GreenPulse backup.'); return; }
+  const before = list.filter(([k]) => cases[k]).length;
+  for (const [k, c] of list) cases[k] = c;
+  persist(); render(); drawPlots();
+  $('#said').textContent = T('{0} new, {1} updated.', list.length - before, before);
+}
 const keyNow = () => (open ? `plot-${open.id}` : src.g ? `source-${src.id}` : `own-${src.id}`);
 /** Start following the open place, unless it is followed already. */
 function follow() {
   const key = keyNow(), o = open || src;
   return (cases[key] ??= { type: open ? 'plot' : 'source', id: o.id, kind: o.kind, status: (open ? STATUS.tree : STATUS.air)[0], note: '', seen: [], lat: o.lat, lon: o.lon, title: open ? title(open) : srcTitle(src), added: new Date().toISOString() });
 }
-function showComplaint() { const c = cases[keyNow()]; $('#complaint').innerHTML = complaint(src, c, c && (c.seen.length || c.note.trim())); if (!$('#status')) { $('#tracker').innerHTML = tracker(c); $('#follow').textContent = 'Remove from my cases'; } }
+function showComplaint() { const c = cases[keyNow()]; $('#complaint').innerHTML = complaint(src, c); if (!$('#status') || ready(c) !== !!$('#reported')) { $('#tracker').innerHTML = tracker(src, c); $('#follow').textContent = T('Remove from my cases'); $('#follow').classList.remove('go'); } }
 addEventListener('keydown', (e) => { if (e.key === 'Escape' && picking) pick(null); });
 let tick = 0;
 document.addEventListener('input', (e) => {
@@ -553,21 +723,19 @@ document.addEventListener('input', (e) => {
     if (!S.w.some((x) => x > 0)) { S.w[+t.dataset.w] = 1; t.value = 1; } // something has to count
     cancelAnimationFrame(tick); tick = requestAnimationFrame(refresh);
   } else if (t.id === 'note') { // writing a note starts a case; the rest of the page catches up on change
-    follow().note = t.value; persist(); if (src) showComplaint();
-  } else if (t.id === 'ref') { follow().ref = t.value; persist(); }
+    const c = follow(); c.note = t.value; if (t.value.trim()) c.visited ||= new Date().toISOString(); persist(); if (src) showComplaint();
+  } else if (t.id === 'ref') { follow().ref = t.value; persist(); rewrite(); }
+  else if (t.id.startsWith('by-')) { sender[t.id.slice(3)] = t.value; store.set('greenpulse.sender', sender); rewrite(); }
 });
 document.addEventListener('change', (e) => {
   const t = e.target;
   const again = (id) => { render(); drawPlots(); $(id)?.focus({ preventScroll: true }); };
-  if (t.id === 'status') {
-    const c = follow();
-    c.status = t.value;
-    if (t.value === 'Reported') { c.reported = new Date().toISOString(); delete c.chased; }
-    else if (t.value === 'To check') { delete c.reported; delete c.chased; }
-    persist(); again('#status');
-  } else if (t.dataset.sign) {
+  if (t.id === 'restore') { if (t.files[0]) restore(t.files[0]); }
+  else if (t.id === 'status') report(t.value);
+  else if (t.dataset.sign) {
     const c = follow(), i = +t.dataset.sign;
     c.seen = t.checked ? [...new Set([...c.seen, i])].sort() : c.seen.filter((x) => x !== i);
+    if (t.checked) c.visited = new Date().toISOString();
     persist(); again(`#sign-${i}`);
   }
   else if (t.id === 'kind' || t.id === 'near') {
@@ -589,24 +757,38 @@ function subIndex(k, v) {
   const s = STEPS[k], i = Math.max(1, s.findIndex((x, j) => j && v <= x));
   return v > s[6] ? 500 : INDEX[i - 1] + ((v - s[i - 1]) / (s[i] - s[i - 1])) * (INDEX[i] - INDEX[i - 1]);
 }
+let airNow = null; // [word, index], or null for the yearly average
 async function air() {
-  const usual = GP.stations.find((s) => s.name === 'Maninagar') || GP.stations[0];
   try {
     const r = await fetch('https://air-quality-api.open-meteo.com/v1/air-quality?latitude=23.03&longitude=72.58&current=pm2_5&hourly=pm2_5,pm10&past_hours=24&forecast_hours=0&timezone=Asia%2FKolkata', { signal: AbortSignal.timeout(8000) });
     if (!r.ok) throw new Error(r.status);
     const d = await r.json();
     const mean = (k) => { const v = d.hourly[k].filter(Number.isFinite); if (v.length < 16) throw new Error('too few hours'); return v.reduce((a, b) => a + b, 0) / v.length; };
     const q = Math.round(Math.max(subIndex('pm2_5', mean('pm2_5')), subIndex('pm10', mean('pm10'))));
-    $('#air').innerHTML = `Air today, by forecast model: <b>${WORDS[Math.max(0, INDEX.findIndex((x, i) => i && q <= x) - 1)]}</b>, about ${q} on India's index`;
-  } catch {
+    airNow = [WORDS[Math.max(0, INDEX.findIndex((x, i) => i && q <= x) - 1)], q];
+  } catch { airNow = null; }
+  showAir();
+}
+function showAir() {
+  const usual = GP.stations.find((s) => s.name === 'Maninagar') || GP.stations[0];
+  if (airNow) $('#air').innerHTML = T('Air today, by forecast model: {0}, about {1} on India\'s index', `<b>${T(airNow[0])}</b>`, airNow[1]);
+  else {
     $('#air').innerHTML = `Fine dust averaged <b>${Math.round(usual.pm25)}</b> µg/m³ at ${esc(usual.name)} this past year. The limit is 40.`;
   }
 }
 
+function speak() {
+  document.documentElement.lang = lang;
+  $('#lang').textContent = lang === 'gu' ? 'English' : 'ગુજરાતી';
+  $('#lang').lang = lang === 'gu' ? 'en' : 'gu';
+}
+speak();
 rank();
 setLayer('photo');
 wasClose = map.getZoom() >= CLOSE;
 route();
 drawNames();
 air();
+// Keep a copy for places with no signal.
+if ('serviceWorker' in navigator && !window.claude && isSecureContext) navigator.serviceWorker.register('sw.js').catch(() => {});
 }

@@ -12,6 +12,7 @@
 <body>
 <header>
   <h1>GreenPulse <span>Ahmedabad</span></h1>
+  <button id="lang" type="button"></button>
   <p id="air" aria-live="polite">Checking the air…</p>
 </header>
 <main>
@@ -19,7 +20,7 @@
     <div id="map"></div>
     <div id="layers" role="group" aria-label="Map layer"></div>
     <div id="legend"></div>
-    <div id="hint" role="status" hidden><span></span> <button class="btn" id="cancel">Cancel</button></div>
+    <div id="hint" role="status" hidden><span></span> <button class="btn go" id="herenow">Use my location</button><button class="btn" id="cancel">Cancel</button></div>
   </section>
   <section id="panel">
     <nav id="tabs" aria-label="Sections"></nav>
@@ -30,6 +31,7 @@
 <script src="vendor/leaflet.js"></script>
 <script src="data/data.js"></script>
 <script src="data/sources.js"></script>
+<script src="data/gu.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

@@ -1,4 +1,5 @@
 @font-face{font-family:"Anek Latin";src:url(vendor/anek-latin.woff2) format("woff2");font-weight:100 800;font-display:swap}
+@font-face{font-family:"Anek Gujarati";src:url(vendor/anek-gujarati.woff2) format("woff2");font-weight:100 800;font-display:swap;unicode-range:U+0A80-0AFF,U+200C-200D}
 :root{color-scheme:light dark;
   --bg:light-dark(#fff,#10201a);--ink:light-dark(#13241c,#eaf2ec);--soft:light-dark(#4d6157,#a9bcb1);
   --line:light-dark(#d5ddd6,#2b4237);--field:light-dark(#eff4ee,#1a2f26);--deep:#0f4a33;
@@ -6,7 +7,7 @@
 :root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
 *{box-sizing:border-box;min-width:0}
 html,body{height:100%}
-body{margin:0;display:flex;flex-direction:column;background:var(--bg);color:var(--ink);font:16px/1.45 "Anek Latin",system-ui,sans-serif}
+body{margin:0;display:flex;flex-direction:column;background:var(--bg);color:var(--ink);font:16px/1.45 "Anek Latin","Anek Gujarati",system-ui,sans-serif}
 button,select,input,textarea{font:inherit;color:inherit}
 button{cursor:pointer}
 a{color:inherit;text-underline-offset:3px}
@@ -18,7 +19,9 @@ h3{font-size:18px;line-height:1.2;font-weight:650}
 header{background:var(--deep);color:#fff;display:flex;flex-wrap:wrap;gap:2px 24px;align-items:center;justify-content:space-between;padding:10px 20px}
 h1{font-size:24px;font-weight:750;line-height:1.2}
 h1 span{font-weight:400}
-#air{font-size:15px}
+#air{font-size:15px;order:2}
+#lang{order:3;font:600 15px/1.2 system-ui,sans-serif;min-height:44px;padding:0 14px;border:1px solid #ffffff80;border-radius:8px;background:none;color:#fff}
+#air{margin-left:auto}
 #air b{font-weight:700}
 
 main{flex:1;display:grid;grid-template-columns:minmax(0,1fr) 420px;min-height:0}
@@ -42,13 +45,17 @@ main{flex:1;display:grid;grid-template-columns:minmax(0,1fr) 420px;min-height:0}
 [hidden]{display:none!important}
 #map.pick,#map.pick .leaflet-interactive{cursor:crosshair}
 .picking #legend{display:none}
+#hint{flex-wrap:wrap}
+#hint span{flex:1 1 200px}
 #hint .btn{flex:none}
+.steps{margin:0;padding-left:22px}
+.steps li+li{margin-top:4px}
 .key{display:inline-block;width:14px;height:12px;border:2px solid #ffb02e;background:#ffb02e44;vertical-align:-1px}
 .link.in{display:inline;padding:0}
 .shots{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px}
 .shots figure{margin:0}.shots canvas{width:100%;display:block;border-radius:8px;background:var(--field)}
 .shots figcaption{font-size:14.5px;color:var(--soft);margin-top:4px}
-.list button.case{grid-template-columns:minmax(0,1fr) auto}
+.list button.item.case{grid-template-columns:minmax(0,1fr) auto}
 .due{color:var(--need)}
 input:not([type]){border:1px solid var(--line);background:var(--bg);color:var(--ink);border-radius:8px;min-height:44px;padding:8px 10px;width:100%;font-size:16px;margin-top:3px}
 .hours{display:flex;align-items:flex-end;gap:2px;height:130px;margin-top:30px}
@@ -79,7 +86,7 @@ ol.list{list-style:none;margin:0;padding:0;border-top:1px solid var(--line)}
 .list li{border-bottom:1px solid var(--line)}
 .list button.item{display:grid;grid-template-columns:44px minmax(0,1fr) auto;gap:12px;align-items:center;width:100%;border:0;background:none;text-align:left;padding:11px 0;min-height:60px}
 .list button.item:hover{background:var(--field)}
-.score{display:grid;place-items:center;width:44px;height:44px;border-radius:50%;font-weight:700;font-size:17px;font-variant-numeric:tabular-nums}
+.score{flex:none;display:grid;place-items:center;width:44px;height:44px;border-radius:50%;font-weight:700;font-size:17px;font-variant-numeric:tabular-nums}
 .list b{display:block;font-weight:650;line-height:1.25}
 .list small{font-size:14.5px;color:var(--soft)}
 .list .ha{font-variant-numeric:tabular-nums;text-align:right;white-space:nowrap}
@@ -104,6 +111,8 @@ ul.plain li+li{margin-top:5px}
   html,body{height:auto}
   main{display:block}
   header{padding:9px 16px}
+  #lang{order:1}
+  #air{margin-left:0;flex-basis:100%}
   #mapwrap{height:56vh;height:56svh;min-height:320px}
   #panel{border:0}
   #tabs{position:sticky;top:0;background:var(--bg);z-index:600}

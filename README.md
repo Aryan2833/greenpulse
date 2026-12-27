@@ -4,9 +4,11 @@ A clean air map for NGOs in Ahmedabad. It helps a small team find likely polluti
 
 Open it: https://aryan2833.github.io/apps/greenpulse/
 
-- **Pollution.** Places where ground was cleared in the past year, with before and after satellite photos, plus 31 industrial areas and the city dump. Each shows the schools and hospitals within 500 metres. Tick what you saw on a visit and the complaint is written for you.
+- **Pollution.** Places where ground was cleared in the past year, with before and after satellite photos, plus 31 industrial areas and the city dump. Sort them by distance from you. Each shows the schools and hospitals within 500 metres.
+- **Report what you see.** Mark waste burning, smoke or dust from where you are standing. Tick what you saw and the complaint is written for you, in English or Gujarati, with the ward number, name and mobile number the city asks for. Send it by email, or use the phone, WhatsApp and web steps shown.
 - **Trees.** Open plots and wards ranked by how much they need shade. This is for heat. Trees do little for dirty air.
-- **My cases.** Status, complaint number and follow-up reminders, kept in your own browser.
+- **My cases.** Status, complaint number, follow-up reminders and a ready follow-up letter, kept in your own browser. Send a case to a teammate as a link, plan a visit route, or move everything with a backup file.
+- **No signal.** After the first visit the map opens offline.
 - **Guide.** What causes the pollution, when the air is worst, and what the map cannot tell you.
 
 ## Run it
@@ -16,6 +18,10 @@ It is a plain web page with no build step and no keys. Serve the folder with any
     python3 -m http.server 8000
 
 Then open http://localhost:8000. It works as it is on GitHub Pages.
+
+## Languages
+
+The Gujarati text is in `data/gu.js`, keyed by the English phrase. It has not been checked by a native speaker yet, so corrections are welcome. The Trees and Guide pages are in English only.
 
 ## Refresh the data
 
@@ -30,7 +36,7 @@ For a new year, change the satellite dates at the top of `1_fetch.py`, the map r
 
 ## Data credits
 
-Contains modified Copernicus Sentinel data 2024 to 2026. USGS Landsat 8. ESA WorldCover 2021 (CC BY 4.0). Overture Maps and OpenStreetMap contributors (ODbL). Ward map by [DataMeet](https://github.com/datameet/Municipal_Spatial_Data) (CC BY 4.0). OpenAQ and CPCB monitors. Live air from [Open-Meteo](https://open-meteo.com) (CC BY 4.0, free for non-commercial use). Emission shares from [UrbanEmissions](https://urbanemissions.info/india-apna/ahmedabad-india/). Map drawn with Leaflet (BSD 2-Clause). Anek Latin by Ek Type (OFL).
+Contains modified Copernicus Sentinel data 2024 to 2026. USGS Landsat 8. ESA WorldCover 2021 (CC BY 4.0). Overture Maps and OpenStreetMap contributors (ODbL). Ward map by [DataMeet](https://github.com/datameet/Municipal_Spatial_Data) (CC BY 4.0). OpenAQ and CPCB monitors. Live air from [Open-Meteo](https://open-meteo.com) (CC BY 4.0, free for non-commercial use). Emission shares from [UrbanEmissions](https://urbanemissions.info/india-apna/ahmedabad-india/). Map drawn with Leaflet (BSD 2-Clause). Anek Latin and Anek Gujarati by Ek Type (OFL).
 
 ## Licence
 
