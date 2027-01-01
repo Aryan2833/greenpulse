@@ -608,7 +608,7 @@ async function showPhotos() {
   box.hidden = !list.length;
   $('#mail')?.classList.toggle('go', !list.length);
   const files = photoFiles(list), canSend = navigator.canShare?.({ files });
-  box.innerHTML = list.length ? `<button class="btn${canSend ? ' go' : ''}" id="${canSend ? 'sendphotos' : 'savephotos'}">${T(canSend ? 'Send with photos' : 'Save the photos to attach')}</button><span class="sm soft">${T(canSend ? 'Pick your email app. The text is copied too, in case the app leaves it out.' : 'Then add them to the email.')}</span>` : '';
+  box.innerHTML = list.length ? `${canSend ? `<button class="btn go" id="sendphotos">${T('Send with photos')}</button>` : ''}<button class="btn" id="savephotos">${T('Save the photos')}</button><span class="sm soft">${canSend ? T('Pick your email app. The text is copied too, in case the app leaves it out.') : T('Then add them to the email.')} ${SOURCE[s.kind].to === AMC ? T('The city only promises to take photos on {0}, so add them there too.', `<a href="https://www.amccrs.com" target="_blank" rel="noopener">${T('its complaint site')}</a>`) : ''}</span>` : '';
 }
 const photoFiles = (list) => list.map((p, i) => new File([p.out], `greenpulse-${p.at.slice(0, 10)}-${i + 1}.jpg`, { type: 'image/jpeg' }));
 const signedOff = () => !!sender.name.trim() && sender.mobile.replace(/\D/g, '').length >= 10;
