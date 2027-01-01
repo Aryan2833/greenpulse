@@ -27,8 +27,8 @@ const PLANTING = {
   dense: { label: 'Dense mini forest (Miyawaki)', perHa: 30000 },
 };
 const USABLE = 0.7; // paths, edges and gaps take the rest
-const STATUS = { tree: ['To visit', 'Good to plant', 'Not suitable'], air: ['To check', 'Reported', 'Fixed', 'Not a problem'] };
-const FOLLOW_UP_DAYS = 7;
+const STATUS = { tree: ['To visit', 'Good to plant', 'Not suitable'], air: ['To check', 'Reported', 'Check the fix', 'Fixed', 'Not a problem'] };
+const FOLLOW_UP_DAYS = 7, RECORDS_DAYS = 30;
 
 /* ---------- pollution sources: what to look for, and who handles it */
 const LINE = '155303', CITY = 'ccrs@ahmedabadcity.gov.in', CHAT = '917567855303';
@@ -98,7 +98,8 @@ function settle(c, key) {
   c.id = best.id;
   return `${c.type}-${best.id}`;
 }
-cases = Object.fromEntries(Object.entries(cases).map(([key, c]) => [settle(c, key), c]));
+const rekeyed = []; // places whose photos have to move with them
+cases = Object.fromEntries(Object.entries(cases).map(([key, c]) => { const k = settle(c, key); if (k !== key) rekeyed.push([key, k]); return [k, c]; }));
 
 /* ---------- who is close to a source */
 function metres(a, b) { return Math.hypot((a.lat - b.lat) * 110750, (a.lon - b.lon) * 102450); }
@@ -145,7 +146,9 @@ const caseTitle = (c) => (c.type === 'source' && source.has(c.id) ? srcTitle(sou
 const wardText = (s) => { const w = s.g ? ward.get(s.ward) : GP.wards.find((x) => x.name === s.ward); return w ? T('ward {0}, {1}', w.no, w.name) : T('Ahmedabad'); };
 const day = (iso) => new Date(iso).toLocaleDateString(lang === 'gu' ? 'gu-IN' : 'en-IN', { day: 'numeric', month: lang === 'gu' ? 'long' : 'short', year: 'numeric' });
 const lastTouch = (c) => c.chased || c.reported;
-const overdue = (c) => c.status === 'Reported' && c.reported && Date.now() - Date.parse(lastTouch(c)) > FOLLOW_UP_DAYS * 864e5;
+const overdue = (c) => c.status === 'Reported' && c.reported && (Date.now() - Date.parse(lastTouch(c)) > FOLLOW_UP_DAYS * 864e5 || (c.refused && !(Date.parse(c.chased) > Date.parse(c.closed))));
+const daysSince = (iso) => Math.floor((Date.now() - Date.parse(iso)) / 864e5);
+const toCheck = (c) => c.status === 'Check the fix';
 const many = (n, w, more = '') => T(`{0} ${w}${n === 1 ? '' : 's'}${more}`, num(n));
 const shadeOf = (v) => { // pale pink to magenta
   const t = Math.max(0, Math.min(1, (v - 35) / 50)), a = [255, 226, 240], b = [214, 18, 126];
@@ -310,7 +313,7 @@ function letter(s, c) {
   const k = SOURCE[s.kind], n = close(s), schools = n.schools.slice(0, 2).map((x) => x.n).join(T(' and '));
   return [T('To: {0}', T(k.to.name)), T('Subject: {0}, {1}', T(k.subject), placeText(s)), '',
     T('I am writing about this location in {0}:', wardText(s)), mapLink(s), '',
-    T('What we saw on {0}:', day(c?.visited || Date.now())), ...sawText(s, c).map((x) => `- ${x}`), '',
+    T('What we saw on {0}:', day(c?.visited || Date.now())), ...sawText(s, c).map((x) => `- ${x}`), ...(c?.again?.length ? [T('Seen again on {0}.', c.again.map(day).join('; '))] : []), '',
     ...(n.list.length ? [T('Within {0} metres: {1}.', NEAR, closeText(s) + (schools ? `, ${T('including {0}', schools)}` : '')), ''] : []),
     T(k.rule), '', `${T(k.ask)} ${T('Please send us the complaint number and the date of the inspection.')}`, ...(signed().length ? ['', ...signed()] : [])].join('\n');
 }
@@ -322,9 +325,31 @@ function brief(s, c) {
 function chaser(s, c) {
   const k = SOURCE[s.kind];
   return [T('To: {0}', T(k.to.name)), T('Subject: Still not fixed: {0}', `${T(k.subject)}, ${placeText(s)}`), '',
-    [T('I reported this on {0}.', day(c.reported)), c.ref?.trim() && T('Complaint number: {0}.', c.ref.trim()), T('The problem is still there.')].filter(Boolean).join(' '), mapLink(s), '',
-    ...sawText(s, c).map((x) => `- ${x}`), '',
+    [T('I reported this on {0}.', day(c.reported)), c.ref?.trim() && T('Complaint number: {0}.', c.ref.trim()), c.refused && T('It was closed on {0}, but nothing has been fixed.', day(c.closed)), T('The problem is still there.')].filter(Boolean).join(' '), mapLink(s), '',
+    ...sawText(s, c).map((x) => `- ${x}`), ...(c.again?.length ? [T('Seen again on {0}.', c.again.map(day).join('; '))] : []), '',
     T('Please reopen it if it was closed, pass it to a senior officer, and tell us the date by which it will be fixed.'), ...(signed().length ? ['', ...signed()] : [])].join('\n');
+}
+/** A request for the records, for when a complaint has gone nowhere. */
+function rti(s, c) {
+  const k = SOURCE[s.kind];
+  return [T('To: The Public Information Officer, {0}', T(k.to.name)), T('Subject: Request under section 6(1) of the Right to Information Act, 2005'), '',
+    `${T('I reported this on {0}.', day(c.reported))} ${c.ref?.trim() ? T('Complaint number: {0}.', c.ref.trim()) : ''}`.trim(), `${T(k.subject)}, ${placeText(s)}`, mapLink(s), '', T('Please give me:'),
+    `1. ${T('The date the complaint was received, and the name and post of the officer it was given to.')}`, `2. ${T('The date of each inspection, and a copy of the inspection report.')}`,
+    `3. ${T('Copies of any notice, fine or other action taken.')}`, `4. ${T('If it was closed, the date, the reason, and the photos taken before and after the work.')}`, '',
+    T('The application fee of Rs 20 is paid with this request.'), '', ...signed(), T('Postal address:')].join('\n');
+}
+/** What a group can show its ward office or the press. Counts only what was seen on site as fixed. */
+function results() {
+  const sent = Object.values(cases).filter((c) => c.type !== 'plot' && c.reported), open = sent.filter((c) => c.status === 'Reported' || toCheck(c));
+  return { sent, open, fixed: sent.filter((c) => c.status === 'Fixed'), refused: sent.filter((c) => c.refused), longest: Math.max(0, ...open.map((c) => daysSince(c.reported))) };
+}
+const resultText = (x) => [many(x.sent.length, 'complaint', ' sent'), T('{0} fixed, checked on site', x.fixed.length), x.refused.length && T('{0} closed while the problem was still there', x.refused.length), x.open.length && T('{0} still open, the oldest for {1} days', x.open.length, x.longest)].filter(Boolean);
+function summary() {
+  const x = results();
+  return [T('Air pollution complaints in Ahmedabad, {0}', day(Date.now())), ...resultText(x).map((t) => `- ${t}`), ...(x.open.length ? ['', T('Still open:'), ...x.open.sort((a, b) => Date.parse(a.reported) - Date.parse(b.reported)).map((c) => {
+    const s = c.type === 'source' ? source.get(c.id) || c : c;
+    return `- ${T(SOURCE[c.kind].subject)}, ${placeText(s)}. ${T('Reported {0}.', day(c.reported))} ${c.ref ? T('Complaint number: {0}.', c.ref) : ''} ${mapLink(c)}`.replace(/  +/g, ' ');
+  })] : [])].join('\n');
 }
 /** The first two lines of a letter are its address and subject, which an email keeps apart. */
 function mailto(to, text) {
@@ -345,6 +370,7 @@ const views = {
     const m = GP.stations.find((x) => x.name === 'Maninagar') || GP.stations[0];
     return `<h2>${T('Find it, visit it, get it fixed')}</h2>
       <ol class="steps"><li>${T('Pick one of {0} places found in satellite photos.', SRC.sources.length)}</li><li>${T('Visit it and tick what you see.')}</li><li>${T('Send the complaint it writes for you, then follow up here.')}</li></ol>
+      <p class="sm soft">${T('New to this? Start with one dust site near you. The city says it inspected {0} building sites and sealed about {1} from April to November 2026.', '1,186', 30)}</p>
       <div class="box"><h3>${T('Saw burning, smoke or dust yourself?')}</h3><p class="sm soft">${T('Satellites miss small fires. Report it from where you are standing.')}</p>
       <div class="row" style="margin-top:10px">${OWN.map((k) => `<button class="btn" data-pick="${k}">${T(SOURCE[k].label)}</button>`).join('')}</div></div>
       <div class="two"><label class="f">${T('Show')}<select id="kind"><option value="all">${T('Everything')}</option>${['dust', 'industry', 'dump'].map((k) => `<option value="${k}"${S.kind === k ? ' selected' : ''}>${T(SOURCE[k].label)}</option>`).join('')}</select></label>${wardPick('near', S.near)}</div>
@@ -363,7 +389,12 @@ const views = {
       <div class="fact"><h3>${T('Who is close, within {0} m', NEAR)}</h3><p style="display:block">${s.g ? `${T('About {0} people.', num(s.ppl))} ` : ''}${closeText(s)}.</p>${n.list.length ? `<ul class="plain sm">${n.list.slice(0, 5).map((x) => `<li>${x.d < 10 ? T('{0}, at the edge', esc(x.n)) : T('{0}, {1} m', esc(x.n), Math.round(x.d / 10) * 10)}</li>`).join('')}</ul>` : ''}</div>
       ${s.kind === 'industry' && s.ha > 20 && !ready(c) ? `<div class="box"><h3>${T('Report one factory, not the whole area')}</h3><p class="sm" style="margin:6px 0 10px">${T('This area is {0} hectares. An inspector needs the exact spot, so stand near the smoke and mark it.', num(s.ha))} ${T('Go in pairs and stay outside the gate.')}</p><button class="btn go" data-pick="smoke">${T('Mark the smoke')}</button></div>` : `<div class="fact"><h3>${T('What did you see there?')}</h3><p class="sm soft" style="display:block">${T(s.g ? 'A photo from space is not proof of pollution. Visit first, then tick what you find.' : 'Tick all that apply.')} ${T('Go in pairs and stay outside the gate.')}</p>
       ${k.signs.map((t, i) => `<label class="check"><input type="checkbox" id="sign-${i}" data-sign="${i}"${seen.includes(i) ? ' checked' : ''}> ${T(t)}</label>`).join('')}
-      <label class="f">${T('Anything else, such as the time or a landmark')}<textarea id="note" rows="2">${esc(c?.note || '')}</textarea></label></div>
+      <label class="f">${T('Anything else, such as the time or a landmark')}<textarea id="note" rows="2">${esc(c?.note || '')}</textarea></label>
+      <div id="again">${again(c)}</div></div>
+      <div class="fact"><h3>${T('Photos')}</h3><p class="sm soft" style="display:block">${T('In a UK study, reports with a photo were about 15% more likely to be marked fixed. Show the whole spot and something people can recognise. Leave out faces.')}</p>
+      <div class="row" style="margin-top:8px"><button class="btn" id="takephoto">${T('Take a photo')}</button><button class="btn" id="addphoto">${T('Choose photos')}</button></div>
+      <input type="file" id="camera" accept="image/*" capture="environment" aria-label="${T('Take a photo')}" hidden><input type="file" id="gallery" accept="image/*" multiple aria-label="${T('Choose photos')}" hidden>
+      <div id="photos" class="thumbs"></div><p class="sm" id="photosaid" role="status"></p></div>
       <div class="fact" id="complaint">${complaint(s, c)}</div>`}
       <div id="tracker">${c ? tracker(s, c) : ''}</div>
       <p class="sm soft">${T('Location {0}, {1}', s.lat, s.lon)}</p>`;
@@ -432,16 +463,17 @@ const views = {
       <p class="sm soft" style="border-top:1px solid var(--line);padding-top:10px">Bars show conditions where people live, not in empty corners of the ward.</p></div>`;
   },
   cases() {
-    const all = Object.entries(cases), due = all.filter(([, c]) => overdue(c)).length;
+    const all = Object.entries(cases), due = all.filter(([, c]) => overdue(c)).length, x = results();
     const files = `<button class="btn" id="openbackup">${T('Open a backup')}</button><input type="file" id="restore" accept=".json,application/json" aria-label="${T('Open a backup')}" hidden>`;
     if (!all.length) return `<h2>${T('No cases yet')}</h2><p>${T('A case is a place you are following. Add one from Pollution or Trees, then keep your notes, complaint number and follow-ups here.')}</p><div class="row"><button class="btn go" data-go="sources">${T('Find a pollution source')}</button>${files}</div><p class="sm" id="said" role="status"></p>`;
-    const fixed = all.filter(([, c]) => c.status === 'Fixed').length, sent = all.filter(([, c]) => c.reported).length, stops = stopsToCheck();
-    const row = ([key, c]) => `<li><button class="item case" data-go="${key}"><span><b>${esc(caseTitle(c))}</b><small>${c.type === 'plot' ? T('Tree plot') : T(SOURCE[c.kind].one)}</small></span><span class="ha${overdue(c) ? ' due' : ''}">${T(c.status)}${overdue(c) ? `<br>${T('Follow up now')}` : c.status === 'Reported' ? `<br><small>${day(c.reported)}</small>` : ''}</span></button></li>`;
+    const stops = stopsToCheck();
+    const row = ([key, c]) => `<li><button class="item case" data-go="${key}"><span><b>${esc(caseTitle(c))}</b><small>${c.type === 'plot' ? T('Tree plot') : T(SOURCE[c.kind].one)}</small></span><span class="ha${overdue(c) ? ' due' : ''}">${T(c.status)}${toCheck(c) ? `<br><b class="due">${T('Go and check')}</b>` : overdue(c) ? `<br>${T('Follow up now')}` : c.status === 'Reported' ? `<br><small>${day(c.reported)}</small>` : ''}</span></button></li>`;
     return `<h2>${due ? many(due, 'complaint', ' to follow up') : many(all.length, 'case')}</h2>
-      <p class="soft">${sent ? `${T('{0} reported, {1} fixed.', sent, fixed)} ` : ''}${T('Kept on this phone or computer only.')}</p>
+      <p class="soft">${T('Kept on this phone or computer only.')}</p>
       ${stops.length > 1 ? `<div><a class="btn go" id="route" target="_blank" rel="noopener" href="https://www.google.com/maps/dir/?api=1&destination=${stops.at(-1)}&waypoints=${stops.slice(0, -1).join('%7C')}">${T('Route for the places to check')}</a><p class="sm soft" style="margin-top:6px">${T('Opens Google Maps with the first {0} stops.', stops.length)}</p></div>` : ''}
-      <ol class="list">${all.sort((a, b) => overdue(b[1]) - overdue(a[1])).map(row).join('')}</ol>
-      <h3>${T('Share and back up')}</h3><p class="sm soft">${T('A backup file moves your cases to another phone or to a teammate.')}</p>
+      <ol class="list">${all.sort((a, b) => toCheck(b[1]) - toCheck(a[1]) || overdue(b[1]) - overdue(a[1])).map(row).join('')}</ol>
+      ${x.sent.length ? `<div class="box"><h3>${T('Results so far')}</h3><ul class="plain">${resultText(x).map((t) => `<li>${t}</li>`).join('')}</ul><button class="btn" id="copysummary" style="margin-top:12px">${T('Copy a summary')}</button><p class="sm soft" style="margin-top:6px">${T('For your ward office, a councillor or the press.')}</p><p class="sm" id="sumsaid" role="status"></p></div>` : ''}
+      <h3>${T('Share and back up')}</h3><p class="sm soft">${T('A backup file moves your cases to another phone or to a teammate.')} ${T('Photos stay on this device.')}</p>
       <div class="row"><button class="btn" id="copy">${T('Copy list')}</button>${window.claude ? '' : `<button class="btn" id="csv">${T('Download for Excel')}</button><button class="btn" id="backup">${T('Save a backup')}</button>`}${files}</div>
       <p class="sm" id="said" role="status"></p>`;
   },
@@ -466,6 +498,14 @@ const views = {
       <div class="ticks" aria-hidden="true"><span>Midnight</span><span>6 am</span><span>Noon</span><span>6 pm</span><span>11 pm</span></div>
       <p class="sm soft">Average PM2.5 in µg/m³ by hour, November to February, at the government monitor in ${esc(m.name)}.</p>
       <p>Over the past year ${GP.stations.map((t) => `<b>${esc(t.name)}</b> averaged ${Math.round(t.pm25)} and went over the daily limit of 60 on ${t.over60} of ${t.days} days`).join('. ')}. The yearly limit is 40.</p>
+      <h3>What gets a complaint fixed</h3>
+      <p>Other reporting tools have been running for years. This is what they show.</p>
+      <ul class="plain"><li><b>Add a photo.</b> On FixMyStreet in the UK, reports with one were <a href="https://www.mysociety.org/2020/11/16/do-photos-help-resolution-of-fixmystreet-reports/" target="_blank" rel="noopener">about 15% more likely</a> to be marked fixed, and 28% for rubbish.</li>
+      <li><b>Get one win first.</b> People whose first report was fixed were <a href="https://ora.ox.ac.uk/objects/uuid:2bd169fd-0b27-46e4-8b81-1ccfccf7c55a" target="_blank" rel="noopener">57% more likely</a> to send a second. Start with one clear dust site, not the hardest factory.</li>
+      <li><b>Note every time it happens.</b> Residents of Pittsburgh logged <a href="https://arxiv.org/abs/1912.11936v3" target="_blank" rel="noopener">over 26,000 bad smells</a> with dates and places, which turned scattered complaints into a pattern.</li>
+      <li><b>Keep chasing.</b> Of 7,512 complaints made around Delhi in the government's Sameer app since January 2025, <a href="https://theprint.in/india/54-pc-of-sameer-app-complaints-35-pc-of-social-media-pollution-grievances-unresolved-activist/3095191/" target="_blank" rel="noopener">54% were unresolved</a> in October 2026.</li>
+      <li><b>Check before you call it fixed.</b> In Hyderabad, people say <a href="https://www.deccanchronicle.com/southern-states/telangana/civic-officials-close-complaints-without-resolution-1946755" target="_blank" rel="noopener">complaints were closed</a> with nothing done.</li></ul>
+      <p class="sm soft">The city's inspection figures come from <a href="https://deshgujarat.com/2026/11/27/30-construction-sites-sealed-%E2%82%B93-25-crore-in-fines-collected-amc-on-air-pollution-crackdown/" target="_blank" rel="noopener">DeshGujarat, November 2026</a>.</p>
       <h3>Why trees are a separate section</h3>
       <p>A UK government <a href="https://uk-air.defra.gov.uk/assets/documents/reports/cat09/1807251306_180509_Effects_of_vegetation_on_urban_air_pollution_v12_final.pdf" target="_blank" rel="noopener">expert review</a> found that planting is unlikely to cut fine dust by more than a few percent. Trees are still worth planting for shade. Of those the city planted from 2019 to 2023, about <a href="https://urbanacres.in/volunteers-to-sustain-ahmedabads-3-million-new-trees/" target="_blank" rel="noopener">four in ten died</a>, so plan the watering first.</p>
       <h3>How places are found</h3>
@@ -488,10 +528,89 @@ function complaint(s, c) {
     <p class="sm soft" style="display:block;margin:6px 0 12px">${T('The city needs a name and mobile number to register it. They stay on this device and go only into the complaint you send.')}</p>
     <textarea id="letter" rows="12" readonly aria-label="${T('Complaint text')}">${esc(letter(s, c))}</textarea>
     <div class="row" style="margin-top:10px"><a class="btn go" id="mail" href="${esc(mailto(k.to.mail, letter(s, c)))}">${T('Email it')}</a><button class="btn" id="copyletter">${T('Copy it')}</button><button class="btn" id="copybrief">${T('Copy a short version')}</button></div>
+    <div id="withphotos" class="row" style="margin-top:10px" hidden></div>
     <p class="sm" id="said" role="status" style="display:block;margin-top:8px">${signedOff() ? '' : `<b class="due">${T('Add your name and mobile number first, or it may not be registered.')}</b>`}</p>
     <p class="sm soft" style="display:block">${T('Attach your photos before you send. If the email opens empty, copy the text and paste it.')}</p>
     <h3 style="margin-top:14px">${T('Other ways to send it')}</h3><ul class="plain sm">${k.to.ways(s).map((x) => `<li>${x}</li>`).join('')}</ul>`;
 }
+/** Dates it was seen again. One bad evening is easy to dismiss, a pattern is not. */
+function again(c) {
+  if (!ready(c) || !c.visited || c.status === 'Fixed' || c.status === 'Not a problem') return '';
+  return `<p class="sm" style="display:block;margin-top:12px">${T('First seen {0}.', day(c.visited))} ${c.again?.length ? T('Seen again on {0}.', c.again.map(day).join('; ')) : T('If it happens again, add the date. Repeated sightings make a stronger case.')}</p>
+    <div class="row" style="margin-top:8px"><button class="btn" id="seenagain">${T('Seen again today')}</button>${c.again?.length ? `<button class="link" id="undoagain">${T('Remove the last date')}</button>` : ''}</div>`;
+}
+/* ---------- photos: kept in this browser, never in a link or a backup */
+const shelf = new Map(); // case key to its photos, [{ id, at, blob, url }]
+let db = null;
+const openShelf = () => (db ??= new Promise((ok, no) => {
+  const q = indexedDB.open('greenpulse', 1);
+  q.onupgradeneeded = () => q.result.createObjectStore('photos');
+  q.onsuccess = () => ok(q.result); q.onerror = () => no(q.error); q.onblocked = () => no(new Error('blocked'));
+}));
+async function onShelf(mode, f) {
+  const d = await openShelf();
+  return new Promise((ok, no) => { const t = d.transaction('photos', mode), q = f(t.objectStore('photos')); t.oncomplete = () => ok(q.result); t.onerror = t.onabort = () => no(t.error); });
+}
+async function photosOf(key) {
+  if (!shelf.has(key)) {
+    const list = (await onShelf('readonly', (o) => o.get(key)).catch(() => null)) || [];
+    if (!shelf.has(key)) shelf.set(key, list);
+  }
+  return shelf.get(key);
+}
+const keepPhotos = (key) => { const list = shelf.get(key) || []; return onShelf('readwrite', (o) => (list.length ? o.put(list.map(({ id, at, blob }) => ({ id, at, blob })), key) : o.delete(key))); };
+function dropPhotos(key) { for (const p of shelf.get(key) || []) URL.revokeObjectURL(p.url); shelf.delete(key); onShelf('readwrite', (o) => o.delete(key)).catch(() => {}); }
+/** Redraw a photo no larger than `most` pixels, with a strip of words at the foot if given. Redrawing also drops hidden data such as the phone's model. */
+async function redraw(file, most, words) {
+  const img = await createImageBitmap(file, { imageOrientation: 'from-image' }), k = Math.min(1, most / Math.max(img.width, img.height));
+  const cv = Object.assign(document.createElement('canvas'), { width: Math.round(img.width * k), height: Math.round(img.height * k) }), g = cv.getContext('2d');
+  g.drawImage(img, 0, 0, cv.width, cv.height);
+  img.close();
+  if (words) {
+    let size = Math.max(13, Math.round(cv.width / 42));
+    const font = () => { g.font = `600 ${size}px "Anek Latin", "Anek Gujarati", sans-serif`; };
+    font();
+    while (size > 8 && g.measureText(words).width > cv.width - size * 2) { size -= 1; font(); }
+    g.fillStyle = '#000b'; g.fillRect(0, cv.height - size * 2.2, cv.width, size * 2.2);
+    g.fillStyle = '#fff'; g.textBaseline = 'middle'; g.fillText(words, size, cv.height - size * 1.05);
+  }
+  return new Promise((ok, no) => cv.toBlob((x) => (x ? ok(x) : no(new Error('empty'))), 'image/jpeg', 0.85));
+}
+/** The place is written on at the last moment, so moving the pin or changing language never leaves an old one on the photo. */
+async function marked(p, s) {
+  const words = `${wardText(s)} · ${s.lat}, ${s.lon} · ${T('added {0}', `${day(p.at)}, ${new Date(p.at).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' })}`)}`;
+  if (p.words !== words) { const out = await redraw(p.blob, 1600, words); if (p.url) URL.revokeObjectURL(p.url); Object.assign(p, { words, out, url: URL.createObjectURL(out) }); }
+}
+const MOST = 6;
+async function addPhotos(files) {
+  const key = keyNow(), s = src, say = (t) => { if (src === s && $('#photosaid')) $('#photosaid').textContent = t; };
+  const list = await photosOf(key), room = MOST - list.length;
+  say(room > 0 ? T('Adding…') : T('That is the most one case can hold: {0}.', MOST));
+  let bad = 0;
+  for (const f of files.slice(0, Math.max(0, room))) {
+    const at = new Date().toISOString();
+    try {
+      list.push({ id: `${at}-${list.length}`, at, blob: await redraw(f, 1600) });
+    } catch { bad++; }
+  }
+  if (list.length && src === s) { follow(); persist(); }
+  try { await keepPhotos(key); say(bad ? T('{0} could not be opened. Try a JPG photo.', bad) : files.length > room && room >= 0 ? T('That is the most one case can hold: {0}.', MOST) : ''); } catch { say(T('This browser cannot store photos. Send them before you close the page.')); }
+  if (src === s) { showComplaint(); showPhotos(); }
+}
+async function showPhotos() {
+  if (!src || !$('#photos')) return;
+  const s = src, c = cases[keyNow()], list = await photosOf(keyNow());
+  for (const p of list) await marked(p, s);
+  if (src !== s || !$('#photos')) return;
+  $('#photos').innerHTML = list.map((p, i) => `<figure><img src="${p.url}" alt="${T('Photo {0}', i + 1)}"><figcaption>${day(p.at)}${c?.reported && p.at > c.reported ? `, ${T('after reporting')}` : ''}</figcaption><button class="link" data-drop="${esc(p.id)}">${T('Remove')}</button></figure>`).join('');
+  const box = $('#withphotos');
+  if (!box) return;
+  box.hidden = !list.length;
+  $('#mail')?.classList.toggle('go', !list.length);
+  const files = photoFiles(list), canSend = navigator.canShare?.({ files });
+  box.innerHTML = list.length ? `<button class="btn${canSend ? ' go' : ''}" id="${canSend ? 'sendphotos' : 'savephotos'}">${T(canSend ? 'Send with photos' : 'Save the photos to attach')}</button><span class="sm soft">${T(canSend ? 'Pick your email app. The text is copied too, in case the app leaves it out.' : 'Then add them to the email.')}</span>` : '';
+}
+const photoFiles = (list) => list.map((p, i) => new File([p.out], `greenpulse-${p.at.slice(0, 10)}-${i + 1}.jpg`, { type: 'image/jpeg' }));
 const signedOff = () => !!sender.name.trim() && sender.mobile.replace(/\D/g, '').length >= 10;
 /** Keep the letter and the email link up to date while the name is being typed. */
 function rewrite() {
@@ -503,14 +622,18 @@ function rewrite() {
   if ($('#chasemail')) $('#chasemail').href = mailto(SOURCE[src.kind].to.mail, chaser(src, c));
 }
 function tracker(s, c) {
-  const city = SOURCE[s.kind].to === AMC, live = c.status === 'Reported' && c.reported;
+  const city = SOURCE[s.kind].to === AMC, wait = c.reported ? daysSince(c.reported) : 0, live = c.status === 'Reported' && c.reported;
   return `<div class="box"><h3>${T('Follow-up')}</h3>
   ${c.status === 'To check' && ready(c) ? `<button class="btn go" id="reported" style="margin-top:8px">${T('I have sent it')}</button>` : ''}
   <div class="two" style="margin-top:8px"><label class="f">${T('Status')}<select id="status">${STATUS.air.map((t) => `<option value="${t}"${t === c.status ? ' selected' : ''}>${T(t)}</option>`).join('')}</select></label>
   <label class="f">${T('Complaint number')}<input id="ref" value="${esc(c.ref || '')}" autocomplete="off"></label></div>
   ${c.reported ? `<p class="sm" style="margin-top:8px">${T('Reported {0}.', day(c.reported))} ${c.chased ? T('Last followed up {0}.', day(c.chased)) : ''} ${overdue(c) ? `<b class="due">${T('Time to follow up and quote the number.')}</b>` : live ? T('If nothing has changed after {0} days, follow up.', FOLLOW_UP_DAYS) : ''} ${live && !c.ref ? T('Save the complaint number when it arrives by SMS.') : ''}</p>` : `<p class="sm" style="margin-top:8px">${T('Set the status to Reported once you send it, and it will show here when a follow-up is due.')}</p>`}
+  ${toCheck(c) ? `<div class="ask"><h3>${T('Go and look. Is it really fixed?')}</h3><p class="sm">${T('Complaints are sometimes closed with nothing done. Take a photo while you are there.')}</p><div class="row" style="margin-top:10px"><button class="btn go" id="isfixed">${T('Yes, it is fixed')}</button><button class="btn" id="notfixed">${T('No, it is still there')}</button></div></div>` : ''}
+  ${live && c.refused ? `<p class="sm" style="margin-top:8px"><b class="due">${T('Closed on {0} without being fixed. Send the follow-up below.', day(c.closed))}</b></p>` : ''}
+  ${c.status === 'Fixed' && c.checked ? `<p class="sm" style="margin-top:8px">${T('Seen fixed on {0}.', day(c.checked))}</p>` : ''}
   ${live && city ? `<p class="sm" style="margin-top:8px">${T('If the city closes it but the problem is still there, reopen it within 24 hours: call {0} and give the number.', call(LINE, LINE))}</p>` : ''}
-  ${live ? `<div class="row" style="margin-top:10px"><a class="btn" id="chasemail" href="${esc(mailto(SOURCE[s.kind].to.mail, chaser(s, c)))}">${T('Email a follow-up')}</a><button class="btn" id="copychaser">${T('Copy a follow-up')}</button>${overdue(c) ? `<button class="btn" id="chased">${T('I followed up today')}</button>` : ''}</div><p class="sm" id="chasesaid" role="status"></p>` : ''}</div>`;
+  ${live ? `<div class="row" style="margin-top:10px"><a class="btn" id="chasemail" href="${esc(mailto(SOURCE[s.kind].to.mail, chaser(s, c)))}">${T('Email a follow-up')}</a><button class="btn" id="copychaser">${T('Copy a follow-up')}</button>${overdue(c) ? `<button class="btn" id="chased">${T('I followed up today')}</button>` : ''}<button class="btn" id="cityclosed">${T('They say it is done')}</button></div><p class="sm" id="chasesaid" role="status"></p>` : ''}
+  ${live && wait >= RECORDS_DAYS ? `<div class="ask"><h3>${T('{0} days and still not fixed', wait)}</h3><ul class="plain sm"><li>${T('Ask for the records under the Right to Information Act. Apply in your own name, and give the letter to the Public Information Officer with Rs 20. A reply is due in 30 days.')}</li><li>${T('Take it to {0}, the Chief Minister\'s grievance day on the fourth Thursday of each month. It hears problems already raised with an officer and not solved.', '<a href="https://swagat.gujarat.gov.in/Home/aboutus.html" target="_blank" rel="noopener">SWAGAT</a>')}</li></ul><button class="btn" id="copyrti" style="margin-top:10px">${T('Copy the records request')}</button><p class="sm" id="rtisaid" role="status"></p></div>` : ''}</div>`;
 }
 /** Two satellite photos of the same spot, a year apart. */
 const photos = {};
@@ -560,6 +683,7 @@ function render() {
   fillList();
   drawLegend();
   if (kind === 'source' && src.kind === 'dust' && src.g) shots(src);
+  if (kind === 'source') showPhotos();
 }
 
 /* ---------- moving around: the address keeps the open plot or ward, so it can be shared */
@@ -614,9 +738,13 @@ function clean(raw) {
   const c = { type: raw.type, id: String(raw.id), kind: raw.kind, status: states.includes(raw.status) ? raw.status : states[0], note: text(raw.note, 2000), seen: plot || !Array.isArray(raw.seen) ? [] : [...new Set(raw.seen)].filter((i) => SOURCE[raw.kind].signs[i] && Number.isInteger(i)).sort(),
     lat: raw.lat, lon: raw.lon, title: text(raw.title, 200) || 'Place', added: date(raw.added) || new Date().toISOString() };
   if (own) c.ward = w ? w.name : '';
-  for (const k of ['reported', 'chased', 'visited']) if (date(raw[k])) c[k] = date(raw[k]);
+  for (const k of ['reported', 'chased', 'visited', 'closed', 'checked']) if (date(raw[k])) c[k] = date(raw[k]);
   if (text(raw.ref, 80)) c.ref = text(raw.ref, 80);
-  if (c.status === 'Reported' && !c.reported) c.reported = c.added;
+  const seenAgain = Array.isArray(raw.again) ? raw.again.slice(0, 60).map(date).filter(Boolean) : [];
+  if (seenAgain.length) c.again = seenAgain;
+  if (raw.refused && c.closed) c.refused = 1;
+  if (c.status === 'Check the fix' && !c.closed) c.closed = c.added;
+  if (['Reported', 'Check the fix'].includes(c.status) && !c.reported) c.reported = c.added;
   const key = settle(c, `${c.type}-${c.id}`), pool = plot ? site : source;
   return own || pool.has(c.id) ? [key, c] : null;
 }
@@ -635,11 +763,11 @@ async function copy(text, box, done = 'Copied') {
 }
 function table(sep) {
   const cell = (x) => { let t = String(x).replace(/[\t\r\n]+/g, ' '); if (/^[=+@-]/.test(t) && Number.isNaN(Number(t))) t = `'${t}`; return sep === ',' ? `"${t.replace(/"/g, '""')}"` : t; };
-  const head = ['Place', 'Type', 'Ward', 'Hectares', 'Status', 'Reported on', 'Complaint number', 'What was seen', 'Notes', 'Latitude', 'Longitude', 'Map link'];
+  const head = ['Place', 'Type', 'Ward', 'Hectares', 'Status', 'Reported on', 'Complaint number', 'What was seen', 'Seen again on', 'Closed by the office', 'Seen fixed on', 'Notes', 'Latitude', 'Longitude', 'Map link'];
   const rows = Object.values(cases).map((c) => {
     const s = c.type === 'plot' ? site.get(c.id) : source.get(c.id);
     return [c.title, c.type === 'plot' ? 'Tree plot' : SOURCE[c.kind].one, s ? ward.get(s.ward).name : c.ward || '', s ? s.ha : '', c.status, c.reported ? day(c.reported) : '', c.ref || '',
-      (c.seen || []).map((i) => SOURCE[c.kind].signs[i]).join('; '), c.note || '', c.lat, c.lon, `https://www.google.com/maps/search/?api=1&query=${c.lat},${c.lon}`];
+      (c.seen || []).map((i) => SOURCE[c.kind].signs[i]).join('; '), (c.again || []).map(day).join('; '), c.closed ? `${day(c.closed)}${c.refused ? ', not fixed' : ''}` : '', c.checked ? day(c.checked) : '', c.note || '', c.lat, c.lon, `https://www.google.com/maps/search/?api=1&query=${c.lat},${c.lon}`];
   });
   return [head, ...rows].map((r) => r.map(cell).join(sep)).join('\r\n');
 }
@@ -660,7 +788,7 @@ document.addEventListener('click', async (e) => {
   else if (b.id === 'movepin') pick(src.kind, `own-${src.id}`);
   else if (b.id === 'follow') {
     const key = keyNow();
-    if (cases[key]) { delete cases[key]; persist(); if (src && !src.g) return go('cases'); } else follow();
+    if (cases[key]) { delete cases[key]; dropPhotos(key); persist(); if (src && !src.g) return go('cases'); } else follow();
     render(); drawPlots(); $('#follow').focus({ preventScroll: true });
   } else if (b.id === 'nearme') {
     if (me) { me = null; here.clearLayers(); render(); drawPlots(); return; }
@@ -682,7 +810,27 @@ document.addEventListener('click', async (e) => {
   } else if (b.id === 'accept') {
     const [key, c] = gift;
     cases[key] = c; persist(); go(key);
-  } else if (b.id === 'reported') report('Reported');
+  } else if (b.id === 'seenagain') {
+    const c = cases[keyNow()], today = new Date().toISOString();
+    c.again ||= [];
+    if (![c.visited, ...c.again].some((x) => day(x) === day(today))) c.again.push(today);
+    else { $('#again p').textContent = T('Today is already noted.'); return; }
+    persist(); showComplaint();
+  } else if (b.id === 'undoagain') { const c = cases[keyNow()]; c.again.pop(); if (!c.again.length) delete c.again; persist(); showComplaint(); }
+  else if (b.id === 'takephoto') $('#camera').click();
+  else if (b.id === 'addphoto') $('#gallery').click();
+  else if (d.drop) { const key = keyNow(), list = await photosOf(key), i = list.findIndex((p) => p.id === d.drop); if (i >= 0) { URL.revokeObjectURL(list[i].url); list.splice(i, 1); } await keepPhotos(key).catch(() => {}); showPhotos(); }
+  else if (b.id === 'sendphotos') {
+    const text = $('#letter').value, files = photoFiles(shelf.get(keyNow()));
+    navigator.clipboard?.writeText(text).catch(() => {});
+    try { await navigator.share({ title: text.split('\n')[1].replace(/^[^:]*: /, ''), text, files }); } catch (e) { if (e.name !== 'AbortError') $('#said').textContent = T('Sharing did not work here. Email the text and attach the photos.'); }
+  } else if (b.id === 'savephotos') for (const f of photoFiles(shelf.get(keyNow()))) save(f.name, f.type, f);
+  else if (b.id === 'cityclosed') report('Check the fix');
+  else if (b.id === 'isfixed') report('Fixed');
+  else if (b.id === 'notfixed') { const c = cases[keyNow()]; c.status = 'Reported'; c.refused = 1; persist(); render(); drawPlots(); $('#chasemail').focus({ preventScroll: true }); }
+  else if (b.id === 'copyrti') copy(rti(src, cases[keyNow()]), $('#rtisaid'));
+  else if (b.id === 'copysummary') copy(summary(), $('#sumsaid'));
+  else if (b.id === 'reported') report('Reported');
   else if (b.id === 'copyletter') copy($('#letter').value, $('#said'));
   else if (b.id === 'copybrief') copy(brief(src, cases[keyNow()]), $('#said'));
   else if (b.id === 'copychaser') copy(chaser(src, cases[keyNow()]), $('#chasesaid'));
@@ -695,7 +843,11 @@ document.addEventListener('click', async (e) => {
 function report(status) {
   const c = follow();
   c.status = status;
-  if (status === 'Reported') { c.reported = new Date().toISOString(); delete c.chased; } else if (status === 'To check') { delete c.reported; delete c.chased; }
+  const now = new Date().toISOString();
+  if (status === 'To check') for (const k of ['reported', 'chased', 'closed', 'checked', 'refused']) delete c[k];
+  if (status === 'Reported') { c.reported ||= now; if (!c.refused) delete c.closed; }
+  if (status === 'Check the fix') { c.reported ||= now; c.closed = now; }
+  if (status === 'Fixed') c.checked = now; else delete c.checked;
   persist(); render(); drawPlots();
   $(status === 'Reported' && $('#ref') ? '#ref' : '#status').focus({ preventScroll: true });
 }
@@ -713,7 +865,7 @@ function follow() {
   const key = keyNow(), o = open || src;
   return (cases[key] ??= { type: open ? 'plot' : 'source', id: o.id, kind: o.kind, status: (open ? STATUS.tree : STATUS.air)[0], note: '', seen: [], lat: o.lat, lon: o.lon, title: open ? title(open) : srcTitle(src), added: new Date().toISOString() });
 }
-function showComplaint() { const c = cases[keyNow()]; $('#complaint').innerHTML = complaint(src, c); if (!$('#status') || ready(c) !== !!$('#reported')) { $('#tracker').innerHTML = tracker(src, c); $('#follow').textContent = T('Remove from my cases'); $('#follow').classList.remove('go'); } }
+function showComplaint() { const c = cases[keyNow()]; $('#complaint').innerHTML = complaint(src, c); $('#again').innerHTML = again(c); showPhotos(); if (!$('#status') || ready(c) !== !!$('#reported')) { $('#tracker').innerHTML = tracker(src, c); $('#follow').textContent = T('Remove from my cases'); $('#follow').classList.remove('go'); } }
 addEventListener('keydown', (e) => { if (e.key === 'Escape' && picking) pick(null); });
 let tick = 0;
 document.addEventListener('input', (e) => {
@@ -730,7 +882,8 @@ document.addEventListener('input', (e) => {
 document.addEventListener('change', (e) => {
   const t = e.target;
   const again = (id) => { render(); drawPlots(); $(id)?.focus({ preventScroll: true }); };
-  if (t.id === 'restore') { if (t.files[0]) restore(t.files[0]); }
+  if (t.id === 'camera' || t.id === 'gallery') { if (t.files.length) addPhotos([...t.files]); t.value = ''; }
+  else if (t.id === 'restore') { if (t.files[0]) restore(t.files[0]); }
   else if (t.id === 'status') report(t.value);
   else if (t.dataset.sign) {
     const c = follow(), i = +t.dataset.sign;
@@ -782,6 +935,7 @@ function speak() {
   $('#lang').textContent = lang === 'gu' ? 'English' : 'ગુજરાતી';
   $('#lang').lang = lang === 'gu' ? 'en' : 'gu';
 }
+for (const [from, to] of rekeyed) photosOf(from).then((list) => { if (list.length) { shelf.set(to, list); shelf.delete(from); return keepPhotos(to).then(() => onShelf('readwrite', (o) => o.delete(from))); } }).catch(() => {});
 speak();
 rank();
 setLayer('photo');
